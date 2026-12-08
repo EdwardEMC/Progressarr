@@ -4,18 +4,58 @@ on:
   push:
     branches:
       - main
+  pull_request:
 
 permissions:
-  contents: write
-  packages: write
-
-concurrency:
-  group: release-main
-  cancel-in-progress: false
+  contents: read
 
 jobs:
-  release:
+  # =========================
+  # Backend tests
+  # =========================
+  test:
     runs-on: ubuntu-latest
+
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+          cache: pip
+          cache-dependency-path: |
+            backend/requirements.txt
+            backend/requirements-dev.txt
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Run tests
+        run: python -m pytest -q
+
+  # =========================
+  # Build, publish and tag a release (main only, after tests pass)
+  # =========================
+  release:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      packages: write
+
+    concurrency:
+      group: release-main
+      cancel-in-progress: false
 
     steps:
       # =========================

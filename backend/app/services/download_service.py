@@ -1,22 +1,91 @@
 import asyncio
+from collections.abc import Awaitable, Callable
 from datetime import datetime
 
 import httpx
 
 from app.clients.radarr import RadarrClient
 from app.clients.sonarr import SonarrClient
-from app.models import Download, DownloadStatus, RecentImport, RecentImportFilters, RecentImportResponse
+from app.models import (
+    Download,
+    DownloadStatus,
+    RecentImport,
+    RecentImportFilters,
+    RecentImportResponse,
+)
 from app.services.artwork_service import ArtworkService
 from app.services.request_service import RequestService
+
+# Number of history records requested per page from Radarr/Sonarr.
+HISTORY_PAGE_SIZE = 250
+
+
+async def _empty_page() -> dict:
+    return {"records": []}
+
+
+class _MediaLookupCache:
+    """
+    Fetches movie/series/episode details on demand, at most once per item,
+    even when many history records refer to the same item concurrently.
+    Failed lookups resolve to None.
+    """
+
+    def __init__(
+        self,
+        radarr: RadarrClient | None,
+        sonarr: SonarrClient | None,
+    ) -> None:
+        self.radarr = radarr
+        self.sonarr = sonarr
+        self._tasks: dict[tuple[str, int], asyncio.Task[dict | None]] = {}
+
+    async def movie(self, movie_id: int) -> dict | None:
+        if self.radarr is None:
+            return None
+
+        return await self._get("movie", movie_id, self.radarr.get_movie)
+
+    async def series(self, series_id: int) -> dict | None:
+        if self.sonarr is None:
+            return None
+
+        return await self._get("series", series_id, self.sonarr.get_series)
+
+    async def episode(self, episode_id: int) -> dict | None:
+        if self.sonarr is None:
+            return None
+
+        return await self._get("episode", episode_id, self.sonarr.get_episode)
+
+    async def _get(
+        self,
+        kind: str,
+        item_id: int,
+        fetch: Callable[[int], Awaitable[dict]],
+    ) -> dict | None:
+        key = (kind, item_id)
+
+        if key not in self._tasks:
+            self._tasks[key] = asyncio.ensure_future(self._safe(fetch(item_id)))
+
+        return await self._tasks[key]
+
+    @staticmethod
+    async def _safe(request: Awaitable[dict]) -> dict | None:
+        try:
+            return await request
+        except httpx.HTTPError:
+            return None
 
 
 class DownloadService:
     def __init__(
         self,
-        radarr: RadarrClient,
-        sonarr: SonarrClient,
+        radarr: RadarrClient | None,
+        sonarr: SonarrClient | None,
         artwork: ArtworkService,
-        requests: RequestService,
+        requests: RequestService | None,
     ) -> None:
         self.radarr = radarr
         self.sonarr = sonarr
@@ -28,9 +97,14 @@ class DownloadService:
         seerr_user_id: int | None = None,
         is_admin: bool = False,
     ) -> list[Download]:
+        # Non-admins only ever see media they requested through Seerr. Without
+        # a Seerr link (or with Seerr unconfigured) there is nothing to show.
+        if not is_admin and (seerr_user_id is None or self.requests is None):
+            return []
+
         radarr_queue, sonarr_queue = await asyncio.gather(
-            self.radarr.get_queue(),
-            self.sonarr.get_queue(),
+            self.radarr.get_queue() if self.radarr is not None else _empty_page(),
+            self.sonarr.get_queue() if self.sonarr is not None else _empty_page(),
         )
 
         downloads = []
@@ -38,6 +112,9 @@ class DownloadService:
         downloads.extend(await self._process_radarr_queue(radarr_queue))
 
         downloads.extend(await self._process_sonarr_queue(sonarr_queue))
+
+        if self.requests is None:
+            return downloads
 
         if is_admin:
             requested_media = await self.requests.get_all_requested_media_lookup()
@@ -99,7 +176,7 @@ class DownloadService:
 
             artwork = None
 
-            if movie_id:
+            if movie_id and self.radarr is not None:
                 try:
                     movie = await self.radarr.get_movie(movie_id)
                     title = movie.get("title", title)
@@ -159,7 +236,7 @@ class DownloadService:
 
             artwork = None
 
-            if series_id:
+            if series_id and self.sonarr is not None:
                 try:
                     series = await self.sonarr.get_series(series_id)
                     title = series.get("title", title)
@@ -174,7 +251,7 @@ class DownloadService:
             else:
                 artwork = None
 
-            if episode_id:
+            if episode_id and self.sonarr is not None:
                 try:
                     episode_data = await self.sonarr.get_episode(episode_id)
                     episode = episode_data.get("episodeNumber")
@@ -223,17 +300,26 @@ class DownloadService:
         if filters is None:
             filters = RecentImportFilters()
 
+        empty_response = RecentImportResponse(
+            items=[],
+            page=page,
+            page_size=page_size,
+            has_more=False,
+        )
+
         required_count = page * page_size + 1
 
         history_page = 1
-        history_page_size = 100
 
         filtered_imports: list[RecentImport] = []
 
         # Only query the services that can actually contain
         # the requested media type.
-        radarr_has_more = filters.media_type != "episode"
-        sonarr_has_more = filters.media_type != "movie"
+        radarr = self.radarr
+        sonarr = self.sonarr
+
+        radarr_has_more = radarr is not None and filters.media_type != "episode"
+        sonarr_has_more = sonarr is not None and filters.media_type != "movie"
 
         can_stop_early = (
             filters.sort == "imported_at"
@@ -242,143 +328,111 @@ class DownloadService:
 
         requested_media = None
 
-        if not is_admin and seerr_user_id is not None:
+        if not is_admin:
+            # Non-admins only see media they requested. Without a Seerr link
+            # nothing can match, so avoid crawling the full history.
+            if seerr_user_id is None or self.requests is None:
+                return empty_response
+
             requested_media = (
                 await self.requests.get_requested_media_lookup(
                     seerr_user_id,
                 )
             )
 
+            if not requested_media:
+                return empty_response
+
+        # (media_type, service_item_id) pairs the user requested, used to
+        # discard unrelated records before any lookups happen.
+        requested_ids = (
+            {(key[0], key[1]) for key in requested_media}
+            if requested_media is not None
+            else None
+        )
+
+        # Per-request cache for media lookups. Only used when Radarr/Sonarr
+        # didn't embed the movie/series/episode in the history records
+        # (older versions), and ensures each item is fetched at most once.
+        lookups = _MediaLookupCache(radarr=radarr, sonarr=sonarr)
+
         while radarr_has_more or sonarr_has_more:
-            requests = []
+            fetch_radarr = radarr_has_more and radarr is not None
+            fetch_sonarr = sonarr_has_more and sonarr is not None
 
-            if radarr_has_more:
-                requests.append(
-                    self.radarr.get_history(
-                        page=history_page,
-                        page_size=history_page_size,
-                    )
+            radarr_history, sonarr_history = await asyncio.gather(
+                radarr.get_history(
+                    page=history_page,
+                    page_size=HISTORY_PAGE_SIZE,
                 )
-
-            if sonarr_has_more:
-                requests.append(
-                    self.sonarr.get_history(
-                        page=history_page,
-                        page_size=history_page_size,
-                    )
+                if fetch_radarr and radarr is not None
+                else _empty_page(),
+                sonarr.get_history(
+                    page=history_page,
+                    page_size=HISTORY_PAGE_SIZE,
                 )
-
-            results = await asyncio.gather(*requests)
-
-            result_index = 0
+                if fetch_sonarr and sonarr is not None
+                else _empty_page(),
+            )
 
             batch_imports: list[RecentImport] = []
 
-            # --------------------------------------------------
-            # Radarr
-            # --------------------------------------------------
-
-            if radarr_has_more:
-                radarr_history = results[result_index]
-                result_index += 1
-
-                records = radarr_history.get("records", [])
-
-                total_records = radarr_history.get(
-                    "totalRecords"
+            if fetch_radarr:
+                radarr_has_more = self._history_has_more(
+                    radarr_history,
+                    history_page,
+                    filters,
                 )
 
-                if total_records is not None:
-                    radarr_has_more = (
-                        history_page * history_page_size
-                        < total_records
-                    )
-                else:
-                    radarr_has_more = (
-                        len(records) >= history_page_size
-                    )
-
                 batch_imports.extend(
-                    await self._process_radarr_history(
+                    await self._process_history(
                         radarr_history,
                         filters,
+                        requested_media,
+                        lambda item: self._process_radarr_history_item(
+                            item,
+                            lookups,
+                        ),
+                        lambda item: self._may_be_permitted(
+                            item,
+                            "movie",
+                            "movieId",
+                            requested_ids,
+                        ),
                     )
                 )
 
-            # --------------------------------------------------
-            # Sonarr
-            # --------------------------------------------------
-
-            if sonarr_has_more:
-                sonarr_history = results[result_index]
-                result_index += 1
-
-                records = sonarr_history.get("records", [])
-
-                total_records = sonarr_history.get(
-                    "totalRecords"
+            if fetch_sonarr:
+                sonarr_has_more = self._history_has_more(
+                    sonarr_history,
+                    history_page,
+                    filters,
                 )
-
-                if total_records is not None:
-                    sonarr_has_more = (
-                        history_page * history_page_size
-                        < total_records
-                    )
-                else:
-                    sonarr_has_more = (
-                        len(records) >= history_page_size
-                    )
 
                 batch_imports.extend(
-                    await self._process_sonarr_history(
+                    await self._process_history(
                         sonarr_history,
                         filters,
+                        requested_media,
+                        lambda item: self._process_sonarr_history_item(
+                            item,
+                            lookups,
+                        ),
+                        lambda item: self._may_be_permitted(
+                            item,
+                            "tv",
+                            "seriesId",
+                            requested_ids,
+                        ),
                     )
                 )
 
-            # --------------------------------------------------
-            # Permissions
-            # --------------------------------------------------
-
-            if is_admin:
-                permitted_imports = batch_imports
-
-            elif requested_media is None:
-                permitted_imports = []
-
-            else:
-                permitted_imports = []
-
-                for item in batch_imports:
-                    if item.service_item_id is None:
-                        continue
-
-                    if item.media_type == "movie":
-                        request_key = (
-                            "movie",
-                            item.service_item_id,
-                            None,
-                        )
-                    else:
-                        request_key = (
-                            "tv",
-                            item.service_item_id,
-                            item.season,
-                        )
-
-                    if request_key in requested_media:
-                        permitted_imports.append(item)
-
-            # --------------------------------------------------
-            # Filters
-            # --------------------------------------------------
-
-            filtered_batch = self._filter_recent_imports(
-                permitted_imports,
-                filters,
+            filtered_imports.extend(
+                self._filter_recent_imports(
+                    batch_imports,
+                    filters,
+                )
             )
-
-            filtered_imports.extend(filtered_batch)
 
             history_page += 1
 
@@ -426,43 +480,117 @@ class DownloadService:
             has_more=end < len(filtered_imports),
         )
 
-    async def _process_radarr_history(
+    def _history_has_more(
+        self,
+        history: dict,
+        history_page: int,
+        filters: RecentImportFilters,
+    ) -> bool:
+        records = history.get("records", [])
+
+        if not records:
+            return False
+
+        total_records = history.get("totalRecords")
+
+        if total_records is not None:
+            has_more = history_page * HISTORY_PAGE_SIZE < int(total_records)
+        else:
+            has_more = len(records) >= HISTORY_PAGE_SIZE
+
+        # History is requested newest-first, so once a page reaches
+        # records older than the "from" date nothing further back can
+        # match and there is no need to keep crawling.
+        if has_more and filters.from_date is not None:
+            oldest = records[-1].get("date")
+
+            try:
+                if oldest and self._parse_import_date(oldest) < filters.from_date:
+                    return False
+            except ValueError:
+                pass
+
+        return has_more
+
+    async def _process_history(
         self,
         history: dict,
         filters: RecentImportFilters,
+        requested_media: dict | None,
+        build_item: Callable[[dict], Awaitable[RecentImport | None]],
+        may_be_permitted: Callable[[dict], bool],
     ) -> list[RecentImport]:
-        tasks = [
-            self._process_radarr_history_item(item, filters)
-            for item in history.get("records", [])
+        # Cheap checks on the raw record first, so records that can't
+        # match never trigger any further work.
+        candidates = [
+            record
+            for record in history.get("records", [])
+            if self._matches_raw_history_filters(record, filters)
+            and may_be_permitted(record)
         ]
 
-        results = await asyncio.gather(*tasks)
+        results = await asyncio.gather(
+            *(build_item(record) for record in candidates)
+        )
+
+        imports = [item for item in results if item is not None]
+
+        if requested_media is None:
+            return imports
 
         return [
             item
-            for item in results
-            if item is not None
+            for item in imports
+            if self._request_key(item) in requested_media
         ]
+
+    @staticmethod
+    def _may_be_permitted(
+        record: dict,
+        media_type: str,
+        id_field: str,
+        requested_ids: set[tuple[str, int]] | None,
+    ) -> bool:
+        """
+        For non-admins, discard records for media the user never requested
+        before doing any lookups. (The exact season check for TV happens
+        later, once the episode is known.)
+        """
+        if requested_ids is None:
+            return True
+
+        return (media_type, record.get(id_field)) in requested_ids
+
+    @staticmethod
+    def _request_key(
+        item: RecentImport,
+    ) -> tuple[str, int | None, int | None]:
+        if item.media_type == "movie":
+            return ("movie", item.service_item_id, None)
+
+        return ("tv", item.service_item_id, item.season)
 
     async def _process_radarr_history_item(
         self,
         item: dict,
-        filters: RecentImportFilters,
+        lookups: "_MediaLookupCache",
     ) -> RecentImport | None:
-        if not self._matches_raw_history_filters(item, filters):
-            return None
-
         movie_id = item.get("movieId")
 
         if movie_id is None:
             return None
 
+        imported_at = item.get("date")
+
+        if not imported_at:
+            return None
+
         title = item.get("sourceTitle", "Unknown")
         artwork = None
 
-        try:
-            movie = await self.radarr.get_movie(movie_id)
+        movie = item.get("movie") or await lookups.movie(movie_id)
 
+        if movie:
             title = movie.get("title", title)
 
             artwork = self.artwork.get_artwork(
@@ -471,31 +599,6 @@ class DownloadService:
                 images=movie.get("images", []),
             )
 
-        except httpx.HTTPError:
-            pass
-
-        quality = None
-        quality_data = item.get("quality", {})
-
-        if isinstance(quality_data, dict):
-            quality = (
-                quality_data
-                .get("quality", {})
-                .get("name")
-            )
-
-        size = item.get("data", {}).get("size")
-
-        try:
-            size = int(size) if size is not None else None
-        except (TypeError, ValueError):
-            size = None
-
-        imported_at = item.get("date")
-
-        if not imported_at:
-            return None
-
         return RecentImport(
             id=f"radarr-{item.get('id')}",
             media_type="movie",
@@ -503,52 +606,34 @@ class DownloadService:
             title=title,
             release=item.get("sourceTitle"),
             artwork=artwork,
-            quality=quality,
-            size=size,
+            quality=self._history_quality(item),
+            size=self._history_size(item),
             imported_at=imported_at,
             source="radarr",
         )
 
-
-    async def _process_sonarr_history(
-        self,
-        history: dict,
-        filters: RecentImportFilters,
-    ) -> list[RecentImport]:
-        tasks = [
-            self._process_sonarr_history_item(item, filters)
-            for item in history.get("records", [])
-        ]
-
-        results = await asyncio.gather(*tasks)
-
-        return [
-            item
-            for item in results
-            if item is not None
-        ]
-
-    
     async def _process_sonarr_history_item(
         self,
         item: dict,
-        filters: RecentImportFilters,
+        lookups: "_MediaLookupCache",
     ) -> RecentImport | None:
-        if not self._matches_raw_history_filters(item, filters):
-            return None
-
         series_id = item.get("seriesId")
         episode_id = item.get("episodeId")
 
         if series_id is None:
             return None
 
+        imported_at = item.get("date")
+
+        if not imported_at:
+            return None
+
         title = item.get("sourceTitle", "Unknown")
         artwork = None
 
-        try:
-            series = await self.sonarr.get_series(series_id)
+        series = item.get("series") or await lookups.series(series_id)
 
+        if series:
             title = series.get("title", title)
 
             artwork = self.artwork.get_artwork(
@@ -557,45 +642,17 @@ class DownloadService:
                 images=series.get("images", []),
             )
 
-        except httpx.HTTPError:
-            pass
-
         season = None
         episode = None
 
-        if episode_id is not None:
-            try:
-                episode_data = await self.sonarr.get_episode(
-                    episode_id
-                )
+        episode_data = item.get("episode")
 
-                season = episode_data.get("seasonNumber")
-                episode = episode_data.get("episodeNumber")
+        if not episode_data and episode_id is not None:
+            episode_data = await lookups.episode(episode_id)
 
-            except httpx.HTTPError:
-                pass
-
-        quality = None
-        quality_data = item.get("quality", {})
-
-        if isinstance(quality_data, dict):
-            quality = (
-                quality_data
-                .get("quality", {})
-                .get("name")
-            )
-
-        size = item.get("data", {}).get("size")
-
-        try:
-            size = int(size) if size is not None else None
-        except (TypeError, ValueError):
-            size = None
-
-        imported_at = item.get("date")
-
-        if not imported_at:
-            return None
+        if episode_data:
+            season = episode_data.get("seasonNumber")
+            episode = episode_data.get("episodeNumber")
 
         return RecentImport(
             id=f"sonarr-{item.get('id')}",
@@ -606,11 +663,31 @@ class DownloadService:
             artwork=artwork,
             season=season,
             episode=episode,
-            quality=quality,
-            size=size,
+            quality=self._history_quality(item),
+            size=self._history_size(item),
             imported_at=imported_at,
             source="sonarr",
         )
+
+    @staticmethod
+    def _history_quality(item: dict) -> str | None:
+        quality_data = item.get("quality", {})
+
+        if not isinstance(quality_data, dict):
+            return None
+
+        name = quality_data.get("quality", {}).get("name")
+
+        return name if isinstance(name, str) else None
+
+    @staticmethod
+    def _history_size(item: dict) -> int | None:
+        size = item.get("data", {}).get("size")
+
+        try:
+            return int(size) if size is not None else None
+        except (TypeError, ValueError):
+            return None
 
     def _filter_recent_imports(
         self,

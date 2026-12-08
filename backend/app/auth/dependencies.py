@@ -5,7 +5,7 @@ from app.auth.context import AuthContext
 from app.auth.session import get_session_data
 from app.config import settings
 from app.database import async_session
-from app.db_models import User
+from app.db_models import AppConfig, User
 
 
 async def get_current_auth(
@@ -90,6 +90,30 @@ async def require_admin(
         )
 
     return auth
+
+
+async def require_admin_or_setup_pending(
+    progressarr_session: str | None = Cookie(
+        default=None,
+        alias=settings.session_cookie_name,
+    ),
+) -> None:
+    """
+    Allow unauthenticated access only while first-run setup is still
+    pending (the setup wizard needs to test Jellyfin before any admin
+    account exists). Once setup is complete, an administrator is required.
+    """
+    async with async_session() as session:
+        result = await session.execute(select(AppConfig).limit(1))
+
+        app_config = result.scalar_one_or_none()
+
+    if app_config is None or not app_config.setup_complete:
+        return
+
+    auth = await get_current_auth(progressarr_session)
+
+    await require_admin(auth)
 
 
 async def require_local_admin(

@@ -1,5 +1,7 @@
 import httpx
 
+DOWNLOAD_FOLDER_IMPORTED_EVENT = 3
+
 
 class SonarrClient:
     def __init__(
@@ -91,7 +93,7 @@ class SonarrClient:
         page: int = 1,
         page_size: int = 20,
     ) -> dict:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with httpx.AsyncClient(timeout=30.0) as client:
             response = await client.get(
                 f"{self.base_url}/api/v3/history",
                 headers=self.headers,
@@ -100,6 +102,13 @@ class SonarrClient:
                     "pageSize": page_size,
                     "sortKey": "date",
                     "sortDirection": "descending",
+                    # Only import events; 3 == downloadFolderImported in both
+                    # Radarr and Sonarr.
+                    "eventType": DOWNLOAD_FOLDER_IMPORTED_EVENT,
+                    # Embed the related media so callers don't need a
+                    # separate lookup request per history record.
+                    "includeSeries": "true",
+                    "includeEpisode": "true",
                 },
             )
 

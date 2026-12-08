@@ -2,7 +2,7 @@ fastapi
 uvicorn[standard]
 httpx
 pydantic-settings
-sqlalchemy
+sqlalchemy[asyncio]
 aiosqlite
 pwdlib[argon2]
 itsdangerous

@@ -63,3 +63,34 @@ def create_jellyfin_client(
         base_url=config.jellyfin_url,
         api_key=config.jellyfin_api_key,
     )
+
+
+# Optional variants: return None instead of raising when a service has not
+# been configured, so features that can degrade gracefully keep working.
+
+
+def try_create_radarr_client(
+    config: ServiceConfig,
+) -> RadarrClient | None:
+    if not config.radarr_url or not config.radarr_api_key:
+        return None
+
+    return create_radarr_client(config)
+
+
+def try_create_sonarr_client(
+    config: ServiceConfig,
+) -> SonarrClient | None:
+    if not config.sonarr_url or not config.sonarr_api_key:
+        return None
+
+    return create_sonarr_client(config)
+
+
+def try_create_seerr_client(
+    config: ServiceConfig,
+) -> SeerrClient | None:
+    if not config.seerr_url or not config.seerr_api_key:
+        return None
+
+    return create_seerr_client(config)

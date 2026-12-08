@@ -81,7 +81,13 @@ export const useAuthStore = defineStore('auth', () => {
       })
 
       if (!response.ok) {
-        throw new Error('Invalid username or password.')
+        const data = await response.json().catch(() => null)
+
+        throw new Error(
+          response.status === 401
+            ? 'Invalid username or password.'
+            : (data?.detail ?? 'Login failed. Please try again.'),
+        )
       }
 
       const data = await response.json()

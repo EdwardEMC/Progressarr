@@ -8,7 +8,7 @@ from app.auth.session import (
     create_admin_session_token,
     create_user_session_token,
 )
-from app.auth.service import AuthService
+from app.auth.service import AuthService, JellyfinUnavailableError
 from app.config import settings
 from app.database import async_session
 from app.db_models import ServiceConfig, User
@@ -92,10 +92,16 @@ async def login(
             seerr,
         )
 
-        user = await service.authenticate(
-            username=payload.username,
-            password=payload.password,
-        )
+        try:
+            user = await service.authenticate(
+                username=payload.username,
+                password=payload.password,
+            )
+        except JellyfinUnavailableError as exc:
+            raise HTTPException(
+                status_code=status.HTTP_502_BAD_GATEWAY,
+                detail="Unable to reach Jellyfin. Please try again later.",
+            ) from exc
 
     if user is None:
         raise HTTPException(

@@ -2,7 +2,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from app.auth.context import AuthContext
-from app.auth.dependencies import require_admin
+from app.auth.dependencies import require_admin, require_admin_or_setup_pending
 from app.database import async_session
 from app.services.config_service import ConfigService
 from app.services.connection_test_service import (
@@ -194,6 +194,7 @@ async def test_seerr(
 )
 async def test_jellyfin(
     payload: ConnectionTestRequest,
+    _: None = Depends(require_admin_or_setup_pending),
 ) -> ConnectionTestResponse:
     return await test_jellyfin_connection(
         url=payload.url,

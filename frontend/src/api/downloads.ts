@@ -92,6 +92,16 @@ export async function getRecentDownloads(): Promise<RecentImport[]> {
   return data.items
 }
 
+function toUtcIsoString(value: string): string | null {
+  if (!value) {
+    return null
+  }
+
+  const date = new Date(value)
+
+  return Number.isNaN(date.getTime()) ? null : date.toISOString()
+}
+
 export async function getImportHistory(
   filters: RecentImportFilterState,
   page = 1,
@@ -122,12 +132,17 @@ export async function getImportHistory(
     params.set('season', String(filters.season))
   }
 
-  if (filters.fromDate) {
-    params.set('from_date', filters.fromDate)
+  // <input type="datetime-local"> values have no timezone. Convert them
+  // from the user's local time to an unambiguous UTC ISO string.
+  const fromDate = toUtcIsoString(filters.fromDate)
+  const toDate = toUtcIsoString(filters.toDate)
+
+  if (fromDate) {
+    params.set('from_date', fromDate)
   }
 
-  if (filters.toDate) {
-    params.set('to_date', filters.toDate)
+  if (toDate) {
+    params.set('to_date', toDate)
   }
 
   params.set('sort', filters.sort)

@@ -43,8 +43,8 @@ async function handleLogin() {
     await router.push({
       name: 'dashboard',
     })
-  } catch {
-    error.value = 'Invalid username or password.'
+  } catch (err) {
+    error.value = err instanceof Error ? err.message : 'Invalid username or password.'
   }
 }
 </script>
