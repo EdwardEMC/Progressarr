@@ -4,15 +4,15 @@ from sqlalchemy import select
 
 from app.auth.context import AuthContext
 from app.auth.dependencies import get_current_auth
+from app.auth.service import AuthService, JellyfinUnavailableError
 from app.auth.session import (
     clear_session_cookie,
     create_admin_session_token,
     create_user_session_token,
     set_session_cookie,
 )
-from app.auth.service import AuthService, JellyfinUnavailableError
 from app.database import async_session
-from app.db_models import ServiceConfig, User
+from app.db_models import ServiceConfig
 from app.services.client_factory import create_jellyfin_client, create_seerr_client
 from app.services.jellyfin_service import JellyfinService
 from app.services.local_auth_service import LocalAuthService

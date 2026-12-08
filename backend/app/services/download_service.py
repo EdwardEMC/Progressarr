@@ -14,7 +14,11 @@ from app.models import (
     RecentImportResponse,
 )
 from app.services.artwork_service import ArtworkService
-from app.services.request_service import RequestService
+from app.services.request_service import (
+    RequestedMediaLookup,
+    RequestKey,
+    RequestService,
+)
 
 # Number of history records requested per page from Radarr/Sonarr.
 HISTORY_PAGE_SIZE = 250
@@ -120,13 +124,9 @@ class DownloadService:
             requested_media = await self.requests.get_all_requested_media_lookup()
 
             for download in downloads:
-                key = (
-                    "movie" if download.media_type == "movie" else "tv",
-                    download.service_item_id,
-                    download.season,
-                )
+                key = self._request_key(download)
 
-                requester = requested_media.get(key)
+                requester = requested_media.get(key) if key else None
 
                 if requester is not None:
                     download.requested_by_id = requester.get("id")
@@ -140,13 +140,9 @@ class DownloadService:
             filtered_downloads = []
 
             for download in downloads:
-                key = (
-                    "movie" if download.media_type == "movie" else "tv",
-                    download.service_item_id,
-                    download.season,
-                )
+                key = self._request_key(download)
 
-                requester = requested_media.get(key)
+                requester = requested_media.get(key) if key else None
 
                 if requester is None:
                     continue
@@ -516,7 +512,7 @@ class DownloadService:
         self,
         history: dict,
         filters: RecentImportFilters,
-        requested_media: dict | None,
+        requested_media: RequestedMediaLookup | None,
         build_item: Callable[[dict], Awaitable[RecentImport | None]],
         may_be_permitted: Callable[[dict], bool],
     ) -> list[RecentImport]:
@@ -563,8 +559,15 @@ class DownloadService:
 
     @staticmethod
     def _request_key(
-        item: RecentImport,
-    ) -> tuple[str, int | None, int | None]:
+        item: Download | RecentImport,
+    ) -> RequestKey | None:
+        """
+        Key used to match a download/import against Seerr requests, or None
+        when the item has no Radarr/Sonarr id (and so can never match).
+        """
+        if item.service_item_id is None:
+            return None
+
         if item.media_type == "movie":
             return ("movie", item.service_item_id, None)
 

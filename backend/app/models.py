@@ -1,10 +1,11 @@
 from datetime import UTC, datetime
-from enum import Enum
+from enum import StrEnum
 from typing import Literal
+
 from pydantic import BaseModel, field_validator
 
 
-class DownloadStatus(str, Enum):
+class DownloadStatus(StrEnum):
     DOWNLOADING = "downloading"
     IMPORT_PENDING = "import_pending"
     FAILED = "failed"

@@ -1,13 +1,14 @@
-import httpx
 import os
-
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
+
+import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy import select
-from typing import Literal
 
 from app.api.auth import router as auth_router
 from app.api.requests import router as requests_router
@@ -39,6 +40,7 @@ ARTWORK_CACHE_DIR = BASE_DIR / "data" / "artwork"
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
 
 
+@asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await init_database()
 
@@ -228,7 +230,7 @@ async def get_artwork(
     image_type: str,
     item_id: int,
     _: AuthContext = Depends(get_current_auth),
-):
+) -> FileResponse:
     if source not in {"radarr", "sonarr"}:
         raise HTTPException(
             status_code=404,
@@ -255,12 +257,16 @@ async def get_artwork(
     try:
         config = await get_service_config()
 
+        fetch_image: Callable[[str], Awaitable[bytes]]
+
         if source == "radarr":
-            client = create_radarr_client(config)
-            item = await client.get_movie(item_id)
+            radarr = create_radarr_client(config)
+            item = await radarr.get_movie(item_id)
+            fetch_image = radarr.get_image
         else:
-            client = create_sonarr_client(config)
-            item = await client.get_series(item_id)
+            sonarr = create_sonarr_client(config)
+            item = await sonarr.get_series(item_id)
+            fetch_image = sonarr.get_image
 
         image = next(
             (
@@ -285,7 +291,7 @@ async def get_artwork(
                 detail="Artwork URL not found",
             )
 
-        image_data = await client.get_image(image_url)
+        image_data = await fetch_image(image_url)
 
         cache_path.parent.mkdir(
             parents=True,
@@ -310,7 +316,7 @@ async def get_artwork(
 
 
 @app.get("/{full_path:path}")
-async def serve_frontend(full_path: str):
+async def serve_frontend(full_path: str) -> FileResponse:
     dist_dir = FRONTEND_DIST_DIR.resolve()
     file_path = (dist_dir / full_path).resolve()
 

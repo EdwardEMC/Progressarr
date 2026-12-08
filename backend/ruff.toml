@@ -11,6 +11,18 @@ select = [
     "ASYNC",
 ]
 
+[lint.flake8-bugbear]
+# FastAPI's dependency-injection markers are designed to be used as
+# argument defaults, so B008 should not flag them.
+extend-immutable-calls = [
+    "fastapi.Depends",
+    "fastapi.Cookie",
+    "fastapi.Query",
+    "fastapi.Header",
+    "fastapi.Body",
+    "fastapi.Path",
+]
+
 [format]
 quote-style = "double"
 indent-style = "space"

@@ -32,7 +32,10 @@ class SeerrClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data
 
     async def get_requests(self) -> list[dict]:
         return await self._get_all_pages("/api/v1/request")

@@ -1,5 +1,6 @@
-import httpx
 import os
+
+import httpx
 
 APP_VERSION = os.getenv(
     "APP_VERSION",
@@ -26,7 +27,10 @@ class JellyfinClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data
 
     async def authenticate_user(
         self,
@@ -54,4 +58,7 @@ class JellyfinClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data

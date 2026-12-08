@@ -1,4 +1,6 @@
-ruff
-mypy
+# Linters are pinned so CI doesn't start failing when a new release adds
+# rules. Bump these deliberately and fix any new findings in the same change.
+ruff==0.17.6
+mypy==2.4.1
 pytest
 pytest-asyncio

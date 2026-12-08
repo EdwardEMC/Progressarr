@@ -1,4 +1,12 @@
+from typing import Any
+
 from app.services.seerr_service import SeerrService
+
+# (media_type, service_item_id, season). Movies use None for the season.
+RequestKey = tuple[str, int, int | None]
+
+# Maps each requested item to its requester ({"id": ..., "username": ...}).
+RequestedMediaLookup = dict[RequestKey, dict[str, Any]]
 
 
 class RequestService:
@@ -54,14 +62,14 @@ class RequestService:
     async def get_requested_media_lookup(
         self,
         seerr_user_id: int,
-    ) -> dict[tuple[str, int, int | None], dict]:
+    ) -> RequestedMediaLookup:
         media = await self.get_requested_media(seerr_user_id)
 
         return self._build_requested_media_lookup(media)
 
     async def get_all_requested_media_lookup(
         self,
-    ) -> dict[tuple[str, int, int | None], dict]:
+    ) -> RequestedMediaLookup:
         requests = await self.seerr.get_requests()
 
         return self._build_requested_media_lookup(
@@ -108,8 +116,8 @@ class RequestService:
     def _build_requested_media_lookup(
         self,
         media: list[dict],
-    ) -> dict[tuple[str, int, int | None], dict]:
-        lookup = {}
+    ) -> RequestedMediaLookup:
+        lookup: RequestedMediaLookup = {}
 
         for item in media:
             media_type = item["media_type"]

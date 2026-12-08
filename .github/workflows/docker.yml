@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   # =========================
-  # Backend tests
+  # Backend lint, type check and tests
   # =========================
   test:
     runs-on: ubuntu-latest
@@ -37,6 +37,12 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt -r requirements-dev.txt
+
+      - name: Lint
+        run: python -m ruff check .
+
+      - name: Type check
+        run: python -m mypy app tests
 
       - name: Run tests
         run: python -m pytest -q

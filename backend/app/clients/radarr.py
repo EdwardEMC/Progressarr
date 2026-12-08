@@ -27,7 +27,10 @@ class RadarrClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data
 
     async def get_movie(
         self,
@@ -41,7 +44,10 @@ class RadarrClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data
 
     async def get_image(
         self,
@@ -99,4 +105,7 @@ class RadarrClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data

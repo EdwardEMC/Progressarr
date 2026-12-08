@@ -3,7 +3,6 @@ from typing import Literal
 
 from app.db_models import User
 
-
 AuthType = Literal["jellyfin", "local_admin"]
 
 @dataclass

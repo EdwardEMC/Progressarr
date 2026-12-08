@@ -27,7 +27,10 @@ class SonarrClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data
 
     async def get_series(
         self,
@@ -41,7 +44,10 @@ class SonarrClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data
 
     async def get_episode(
         self,
@@ -55,7 +61,10 @@ class SonarrClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data
 
     async def get_image(
         self,
@@ -114,4 +123,7 @@ class SonarrClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+
+            return data

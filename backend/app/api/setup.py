@@ -63,7 +63,7 @@ async def setup(
             session.add(service_config)
 
         try:
-            result = await test_jellyfin_connection(
+            connection_result = await test_jellyfin_connection(
                 url=payload.jellyfin_url,
                 api_key=payload.jellyfin_api_key,
             )
@@ -73,10 +73,10 @@ async def setup(
                 detail="Unable to connect to Jellyfin.",
             ) from exc
 
-        if not result.success:
+        if not connection_result.success:
             raise HTTPException(
                 status_code=400,
-                detail=result.message,
+                detail=connection_result.message,
             )
 
         service_config.jellyfin_url = payload.jellyfin_url

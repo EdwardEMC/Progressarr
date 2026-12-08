@@ -91,7 +91,8 @@ class AuthService:
                 seerr_lookup_succeeded = True
 
             except Exception:
-                # Seerr being unavailable or unconfigured should not prevent Jellyfin login.
+                # Seerr being unavailable or unconfigured should not
+                # prevent Jellyfin login.
                 pass
 
         user = await self.get_user_by_jellyfin_id(jellyfin_user_id)
