@@ -359,10 +359,18 @@ Run the same checks as CI:
 python -m ruff check .
 python -m ruff format --check .
 python -m mypy app tests
-python -m pytest
+python -m pytest --cov
 ```
 
 Format the code with `python -m ruff format .`.
+
+### Backend tests
+
+The tests in `backend/tests` never touch the network or your real data. Each test gets its own temporary database, artwork cache and frontend build, and Radarr, Sonarr, Seerr and Jellyfin are replaced by an in-memory fake (`tests/fakes.py`), so the real API clients, services and endpoints run end to end.
+
+- `python -m pytest` runs everything; add `-k <name>` to run a subset.
+- `python -m pytest --cov` also reports coverage and fails below 85% (see `.coveragerc`).
+- Known bugs are recorded as `xfail(strict=True)` tests. When a fix lands, the test starts passing, pytest reports it as an error, and the marker can be removed.
 
 ## Frontend
 
@@ -385,10 +393,19 @@ Run the same checks as CI:
 ```bash
 npm run lint
 npm run format:check
+npm run test:coverage
 npm run build
 ```
 
-`npm run build` type checks with `vue-tsc` before building. Format the code with `npm run format`.
+`npm run build` type checks the app and the tests with `vue-tsc` before building. Format the code with `npm run format`.
+
+### Frontend tests
+
+The tests in `frontend/tests` use [Vitest](https://vitest.dev) and Vue Test Utils in a simulated browser (jsdom). `fetch` is replaced per test by `mockFetch()` from `tests/helpers.ts`, so no backend is needed.
+
+- `npm test` runs the suite once; `npm run test:watch` re-runs it as files change.
+- `npm run test:coverage` also writes an HTML report to `frontend/coverage/` and fails if coverage drops below the thresholds in `vitest.config.ts`.
+- Known bugs are recorded as `it.fails(...)` tests, which start failing once the bug is fixed.
 
 ---
 

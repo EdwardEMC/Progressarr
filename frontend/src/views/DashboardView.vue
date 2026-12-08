@@ -258,9 +258,9 @@ const filteredDownloads = computed(() => {
 })
 
 const activeDownloads = computed(() => {
-  return filteredDownloads.value.filter(
-    (download) => download.status === 'downloading' || download.status === 'import_pending',
-  )
+  // Everything still in the queue, including failed downloads (e.g. an
+  // import Radarr/Sonarr blocked) and waiting ones, which need attention.
+  return filteredDownloads.value.filter((download) => download.status !== 'completed')
 })
 
 const completedDownloads = computed(() => {

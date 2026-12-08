@@ -1,6 +1,8 @@
 import httpx
 from pydantic import BaseModel, Field
 
+from app.clients.http import http_client
+
 
 class ConnectionTestRequest(BaseModel):
     url: str = Field(min_length=1)
@@ -21,11 +23,10 @@ async def test_connection(
     base_url = url.rstrip("/")
 
     try:
-        async with httpx.AsyncClient(
-            timeout=10.0,
-        ) as client:
+        async with http_client() as client:
             response = await client.get(
                 f"{base_url}/api/v3/system/status",
+                timeout=10.0,
                 headers={
                     "X-Api-Key": api_key,
                 },
@@ -77,11 +78,10 @@ async def test_jellyfin_connection(
     base_url = url.rstrip("/")
 
     try:
-        async with httpx.AsyncClient(
-            timeout=10.0,
-        ) as client:
+        async with http_client() as client:
             response = await client.get(
                 f"{base_url}/System/Info",
+                timeout=10.0,
                 headers={
                     "Authorization": f'MediaBrowser Token="{api_key}"',
                 },
@@ -90,6 +90,7 @@ async def test_jellyfin_connection(
             if response.status_code in {401, 403}:
                 response = await client.get(
                     f"{base_url}/System/Info",
+                    timeout=10.0,
                     headers={
                         "X-Emby-Token": api_key,
                     },
@@ -143,11 +144,10 @@ async def test_seerr_connection(
     base_url = url.rstrip("/")
 
     try:
-        async with httpx.AsyncClient(
-            timeout=10.0,
-        ) as client:
+        async with http_client() as client:
             response = await client.get(
                 f"{base_url}/api/v1/status",
+                timeout=10.0,
                 headers={
                     "X-Api-Key": api_key,
                 },

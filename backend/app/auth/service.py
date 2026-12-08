@@ -95,6 +95,15 @@ class AuthService:
                 # prevent Jellyfin login.
                 pass
 
+        # Jellyfin's own spelling of the name, so a case-insensitive login
+        # ("Alice" vs "alice") doesn't change what is stored.
+        current_username = jellyfin_user.get("Name") or username
+
+        await self._release_username(current_username, jellyfin_user_id)
+
+        if seerr_lookup_succeeded and seerr_user_id is not None:
+            await self._release_seerr_link(seerr_user_id, jellyfin_user_id)
+
         user = await self.get_user_by_jellyfin_id(jellyfin_user_id)
 
         is_admin = bool(
@@ -106,7 +115,7 @@ class AuthService:
 
         if user is None:
             user = User(
-                username=username,
+                username=current_username,
                 jellyfin_user_id=jellyfin_user_id,
                 seerr_user_id=seerr_user_id,
                 is_admin=is_admin,
@@ -115,7 +124,7 @@ class AuthService:
             self.session.add(user)
 
         else:
-            user.jellyfin_user_id = jellyfin_user_id
+            user.username = current_username
             user.is_admin = is_admin
 
             # Only overwrite the stored Seerr link when Seerr actually
@@ -127,6 +136,51 @@ class AuthService:
         await self.session.refresh(user)
 
         return user
+
+    async def _release_username(
+        self,
+        username: str,
+        jellyfin_user_id: str,
+    ) -> None:
+        """
+        Usernames are unique, but Jellyfin lets a name be reused (an account
+        renamed or deleted, then a new one created with the old name). The
+        Jellyfin user id is what identifies a person, so move any other
+        account off this name; it gets its current name back the next time
+        it logs in.
+        """
+        result = await self.session.execute(
+            select(User).where(
+                User.username == username,
+                User.jellyfin_user_id.is_distinct_from(jellyfin_user_id),
+            )
+        )
+
+        for stale in result.scalars():
+            stale.username = f"{username} ({stale.jellyfin_user_id or stale.id})"
+
+        await self.session.flush()
+
+    async def _release_seerr_link(
+        self,
+        seerr_user_id: int,
+        jellyfin_user_id: str,
+    ) -> None:
+        """
+        Seerr says this Seerr account now belongs to this Jellyfin user, so
+        unlink it from any other account that still claims it.
+        """
+        result = await self.session.execute(
+            select(User).where(
+                User.seerr_user_id == seerr_user_id,
+                User.jellyfin_user_id.is_distinct_from(jellyfin_user_id),
+            )
+        )
+
+        for stale in result.scalars():
+            stale.seerr_user_id = None
+
+        await self.session.flush()
 
     async def has_users(self) -> bool:
         result = await self.session.execute(select(User.id).limit(1))

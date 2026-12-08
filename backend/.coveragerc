@@ -1,0 +1,12 @@
+[run]
+source = app
+branch = true
+# SQLAlchemy's async layer runs database code in greenlets, and TestClient
+# runs the app in a worker thread; follow both.
+concurrency = greenlet, thread
+
+[report]
+show_missing = true
+skip_covered = true
+# Only enforced when run with --cov (as CI does).
+fail_under = 85

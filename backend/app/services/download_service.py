@@ -218,7 +218,8 @@ class DownloadService:
             media_type="movie",
             service_item_id=movie_id,
             title=title,
-            release=item.get("releaseTitle"),
+            # Radarr's queue calls the release name "title" (as Sonarr does).
+            release=item.get("title"),
             artwork=artwork,
             status=self._get_status(item),
             progress=self._calculate_progress(
@@ -722,12 +723,14 @@ class DownloadService:
             filtered = [item for item in filtered if item.source == filters.source]
 
         if filters.quality:
+            # Partial match, like the raw-record check, so "1080p" finds
+            # both "Bluray-1080p" and "WEBDL-1080p".
             quality = filters.quality.strip().lower()
 
             filtered = [
                 item
                 for item in filtered
-                if item.quality is not None and item.quality.lower() == quality
+                if item.quality is not None and quality in item.quality.lower()
             ]
 
         if filters.season is not None:
@@ -768,7 +771,10 @@ class DownloadService:
             if isinstance(quality_data, dict):
                 quality = quality_data.get("quality", {}).get("name")
 
-            if quality is None or filters.quality.lower() not in quality.lower():
+            if (
+                not isinstance(quality, str)
+                or filters.quality.strip().lower() not in quality.lower()
+            ):
                 return False
 
         # Import date

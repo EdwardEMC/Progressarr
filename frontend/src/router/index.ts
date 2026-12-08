@@ -106,10 +106,11 @@ router.beforeEach(async (to) => {
     await setup.checkSetup()
   }
 
-  if (setup.setupRequired && to.name !== 'setup') {
-    return {
-      name: 'setup',
-    }
+  if (setup.setupRequired) {
+    // Nobody can be signed in before setup, so don't ask the server yet.
+    // Checking here would cache "signed out", and the administrator signed
+    // in by completing setup would then be sent to the login page.
+    return to.name === 'setup' ? true : { name: 'setup' }
   }
 
   if (!setup.setupRequired && to.name === 'setup') {

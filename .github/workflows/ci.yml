@@ -51,10 +51,10 @@ jobs:
         run: python -m mypy app tests
 
       - name: Run tests
-        run: python -m pytest -q
+        run: python -m pytest -q --cov
 
   # =========================
-  # Frontend: lint, formatting, type check and production build
+  # Frontend: lint, formatting, tests, type check and production build
   # =========================
   frontend:
     name: Frontend
@@ -83,6 +83,9 @@ jobs:
 
       - name: Check formatting
         run: npm run format:check
+
+      - name: Run tests
+        run: npm run test:coverage
 
       # Runs vue-tsc (type check) followed by the Vite production build.
       - name: Type check and build

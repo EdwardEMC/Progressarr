@@ -18,14 +18,13 @@ from app.auth.context import AuthContext
 from app.auth.dependencies import get_current_auth, require_admin
 from app.auth.session import initialize_session_serializer
 from app.clients.http import close_shared_client, open_shared_client
+from app.clients.radarr import RadarrClient
 from app.database import async_session, init_database
 from app.db_models import ServiceConfig
 from app.models import Download, RecentImportFilters, RecentImportResponse
 from app.services.artwork_service import ArtworkService
 from app.services.client_factory import (
     create_jellyfin_client,
-    create_radarr_client,
-    create_sonarr_client,
     try_create_radarr_client,
     try_create_seerr_client,
     try_create_sonarr_client,
@@ -263,14 +262,24 @@ async def get_artwork(
 
         fetch_image: Callable[[str], Awaitable[bytes]]
 
-        if source == "radarr":
-            radarr = create_radarr_client(config)
-            item = await radarr.get_movie(item_id)
-            fetch_image = radarr.get_image
+        client = (
+            try_create_radarr_client(config)
+            if source == "radarr"
+            else try_create_sonarr_client(config)
+        )
+
+        if client is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Artwork source is not configured",
+            )
+
+        if isinstance(client, RadarrClient):
+            item = await client.get_movie(item_id)
         else:
-            sonarr = create_sonarr_client(config)
-            item = await sonarr.get_series(item_id)
-            fetch_image = sonarr.get_image
+            item = await client.get_series(item_id)
+
+        fetch_image = client.get_image
 
         image = next(
             (
