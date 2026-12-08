@@ -357,9 +357,12 @@ Run the same checks as CI:
 
 ```bash
 python -m ruff check .
+python -m ruff format --check .
 python -m mypy app tests
 python -m pytest
 ```
+
+Format the code with `python -m ruff format .`.
 
 ## Frontend
 
@@ -381,10 +384,11 @@ Run the same checks as CI:
 
 ```bash
 npm run lint
+npm run format:check
 npm run build
 ```
 
-`npm run build` type checks with `vue-tsc` before building.
+`npm run build` type checks with `vue-tsc` before building. Format the code with `npm run format`.
 
 ---
 

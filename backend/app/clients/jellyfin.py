@@ -7,6 +7,7 @@ APP_VERSION = os.getenv(
     "0.1.0",
 )
 
+
 class JellyfinClient:
     def __init__(
         self,
@@ -43,7 +44,7 @@ class JellyfinClient:
                 timeout=10.0,
                 headers={
                     "Authorization": (
-                        'MediaBrowser '
+                        "MediaBrowser "
                         'Client="Progressarr", '
                         'Device="Progressarr", '
                         'DeviceId="progressarr", '

@@ -336,8 +336,7 @@ class DownloadService:
         sonarr_has_more = sonarr is not None and filters.media_type != "movie"
 
         can_stop_early = (
-            filters.sort == "imported_at"
-            and filters.sort_direction == "desc"
+            filters.sort == "imported_at" and filters.sort_direction == "desc"
         )
 
         requested_media = None
@@ -348,10 +347,8 @@ class DownloadService:
             if seerr_user_id is None or self.requests is None:
                 return empty_response
 
-            requested_media = (
-                await self.requests.get_requested_media_lookup(
-                    seerr_user_id,
-                )
+            requested_media = await self.requests.get_requested_media_lookup(
+                seerr_user_id,
             )
 
             if not requested_media:
@@ -452,10 +449,7 @@ class DownloadService:
 
             # For newest-first sorting we can stop as soon as
             # we have enough matching results.
-            if (
-                can_stop_early
-                and len(filtered_imports) >= required_count
-            ):
+            if can_stop_early and len(filtered_imports) >= required_count:
                 break
 
         # ------------------------------------------------------
@@ -468,9 +462,7 @@ class DownloadService:
             "imported_at": lambda item: item.imported_at,
             "title": lambda item: item.title.lower(),
             "size": lambda item: item.size or 0,
-            "quality": lambda item: (
-                item.quality or ""
-            ).lower(),
+            "quality": lambda item: (item.quality or "").lower(),
         }
 
         filtered_imports.sort(
@@ -543,20 +535,14 @@ class DownloadService:
             and may_be_permitted(record)
         ]
 
-        results = await asyncio.gather(
-            *(build_item(record) for record in candidates)
-        )
+        results = await asyncio.gather(*(build_item(record) for record in candidates))
 
         imports = [item for item in results if item is not None]
 
         if requested_media is None:
             return imports
 
-        return [
-            item
-            for item in imports
-            if self._request_key(item) in requested_media
-        ]
+        return [item for item in imports if self._request_key(item) in requested_media]
 
     @staticmethod
     def _may_be_permitted(
@@ -724,25 +710,16 @@ class DownloadService:
                 item
                 for item in filtered
                 if search in item.title.lower()
-                or (
-                    item.release is not None
-                    and search in item.release.lower()
-                )
+                or (item.release is not None and search in item.release.lower())
             ]
 
         if filters.media_type:
             filtered = [
-                item
-                for item in filtered
-                if item.media_type == filters.media_type
+                item for item in filtered if item.media_type == filters.media_type
             ]
 
         if filters.source:
-            filtered = [
-                item
-                for item in filtered
-                if item.source == filters.source
-            ]
+            filtered = [item for item in filtered if item.source == filters.source]
 
         if filters.quality:
             quality = filters.quality.strip().lower()
@@ -750,41 +727,30 @@ class DownloadService:
             filtered = [
                 item
                 for item in filtered
-                if item.quality is not None
-                and item.quality.lower() == quality
+                if item.quality is not None and item.quality.lower() == quality
             ]
 
         if filters.season is not None:
-            filtered = [
-                item
-                for item in filtered
-                if item.season == filters.season
-            ]
+            filtered = [item for item in filtered if item.season == filters.season]
 
         if filters.from_date is not None:
             filtered = [
                 item
                 for item in filtered
-                if self._parse_import_date(
-                    item.imported_at
-                ) >= filters.from_date
+                if self._parse_import_date(item.imported_at) >= filters.from_date
             ]
 
         if filters.to_date is not None:
             filtered = [
                 item
                 for item in filtered
-                if self._parse_import_date(
-                    item.imported_at
-                ) <= filters.to_date
+                if self._parse_import_date(item.imported_at) <= filters.to_date
             ]
 
         return filtered
 
     def _parse_import_date(self, value: str) -> datetime:
-        return datetime.fromisoformat(
-            value.replace("Z", "+00:00")
-        )
+        return datetime.fromisoformat(value.replace("Z", "+00:00"))
 
     def _matches_raw_history_filters(
         self,
@@ -800,16 +766,9 @@ class DownloadService:
             quality = None
 
             if isinstance(quality_data, dict):
-                quality = (
-                    quality_data
-                    .get("quality", {})
-                    .get("name")
-                )
+                quality = quality_data.get("quality", {}).get("name")
 
-            if (
-                quality is None
-                or filters.quality.lower() not in quality.lower()
-            ):
+            if quality is None or filters.quality.lower() not in quality.lower():
                 return False
 
         # Import date
@@ -823,20 +782,14 @@ class DownloadService:
         except ValueError:
             return False
 
-        if (
-            filters.from_date is not None
-            and imported_at_dt < filters.from_date
-        ):
+        if filters.from_date is not None and imported_at_dt < filters.from_date:
             return False
 
-        if (
-            filters.to_date is not None
-            and imported_at_dt > filters.to_date
-        ):
+        if filters.to_date is not None and imported_at_dt > filters.to_date:
             return False
 
         return True
-    
+
     @staticmethod
     def _calculate_progress(
         size: int,

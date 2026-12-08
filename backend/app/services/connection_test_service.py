@@ -99,8 +99,7 @@ async def test_jellyfin_connection(
                 return ConnectionTestResponse(
                     success=False,
                     message=(
-                        f"Jellyfin rejected the API key "
-                        f"(HTTP {response.status_code})."
+                        f"Jellyfin rejected the API key (HTTP {response.status_code})."
                     ),
                 )
 
@@ -126,9 +125,7 @@ async def test_jellyfin_connection(
     except httpx.HTTPStatusError as exc:
         return ConnectionTestResponse(
             success=False,
-            message=(
-                f"Jellyfin returned HTTP {exc.response.status_code}."
-            ),
+            message=(f"Jellyfin returned HTTP {exc.response.status_code}."),
         )
 
     except httpx.HTTPError:

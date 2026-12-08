@@ -5,6 +5,7 @@ from app.db_models import User
 
 AuthType = Literal["jellyfin", "local_admin"]
 
+
 @dataclass
 class AuthContext:
     auth_type: AuthType

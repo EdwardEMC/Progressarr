@@ -45,9 +45,7 @@ async def get_current_auth(
             )
 
         async with async_session() as session:
-            result = await session.execute(
-                select(User).where(User.id == user_id)
-            )
+            result = await session.execute(select(User).where(User.id == user_id))
 
             user = result.scalar_one_or_none()
 

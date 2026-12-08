@@ -11,13 +11,6 @@ export type DownloadSortKey =
 
 export type DownloadSortDirection = 'asc' | 'desc'
 
-export type RecentImportSortKey =
-  | 'imported_at'
-  | 'title'
-  | 'size'
-  | 'quality'
+export type RecentImportSortKey = 'imported_at' | 'title' | 'size' | 'quality'
 
-export type RecentImportSortDirection =
-  | 'asc'
-  | 'desc'
-  
+export type RecentImportSortDirection = 'asc' | 'desc'

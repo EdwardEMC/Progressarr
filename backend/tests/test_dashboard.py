@@ -216,8 +216,14 @@ def arr_handler(
         if path == "/sonarr/api/v3/queue":
             records = []
             for i in (101, 102, 103):
-                record = {"id": i, "seriesId": 7, "episodeId": i, "seasonNumber": 2,
-                          "size": 10, "sizeleft": 0}
+                record = {
+                    "id": i,
+                    "seriesId": 7,
+                    "episodeId": i,
+                    "seasonNumber": 2,
+                    "size": 10,
+                    "sizeleft": 0,
+                }
                 if embed and params.get("includeSeries") == "true":
                     record["series"] = series(7)
                 if embed and params.get("includeEpisode") == "true":
@@ -240,11 +246,16 @@ def arr_handler(
 
             # User 5 requested movie 1 and season 2 of show 7.
             requests = [
-                {"requestedBy": {"id": 5, "displayName": "alice"}, "seasons": [],
-                 "media": {"mediaType": "movie", "externalServiceId": 1}},
-                {"requestedBy": {"id": 5, "displayName": "alice"},
-                 "seasons": [{"seasonNumber": 2}],
-                 "media": {"mediaType": "tv", "externalServiceId": 7}},
+                {
+                    "requestedBy": {"id": 5, "displayName": "alice"},
+                    "seasons": [],
+                    "media": {"mediaType": "movie", "externalServiceId": 1},
+                },
+                {
+                    "requestedBy": {"id": 5, "displayName": "alice"},
+                    "seasons": [{"seasonNumber": 2}],
+                    "media": {"mediaType": "tv", "externalServiceId": 7},
+                },
             ]
             return httpx.Response(
                 200,
@@ -305,8 +316,7 @@ def test_queue_uses_embedded_media_without_lookups() -> None:
 
     assert summarise(downloads) == EXPECTED_ADMIN
     assert not any(
-        "/movie/" in path or "/series/" in path or "/episode/" in path
-        for path in calls
+        "/movie/" in path or "/series/" in path or "/episode/" in path for path in calls
     )
 
 

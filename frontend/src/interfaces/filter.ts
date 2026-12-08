@@ -1,4 +1,9 @@
-import type { DownloadSortDirection, DownloadSortKey, RecentImportSortDirection, RecentImportSortKey } from "../types/filter"
+import type {
+  DownloadSortDirection,
+  DownloadSortKey,
+  RecentImportSortDirection,
+  RecentImportSortKey,
+} from '../types/filter'
 
 export interface DownloadFilterState {
   search: string

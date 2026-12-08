@@ -136,7 +136,7 @@ async def get_jellyfin_system(
 
 @app.get("/api/downloads", response_model=list[Download])
 async def get_downloads(
-    auth: AuthContext = Depends(get_current_auth)
+    auth: AuthContext = Depends(get_current_auth),
 ) -> list[Download]:
     try:
         config = await get_service_config()
@@ -153,7 +153,7 @@ async def get_downloads(
         )
 
         return await download_service.get_downloads(
-            seerr_user_id=auth.user.seerr_user_id if auth.user else None, 
+            seerr_user_id=auth.user.seerr_user_id if auth.user else None,
             is_admin=auth.is_admin,
         )
 
@@ -199,7 +199,7 @@ async def get_recent_downloads(
             sort=sort,
             sort_direction=sort_direction,
         )
-                
+
         config = await get_service_config()
 
         radarr = try_create_radarr_client(config)
@@ -214,13 +214,11 @@ async def get_recent_downloads(
         )
 
         return await download_service.get_recent_imports(
-            seerr_user_id=auth.user.seerr_user_id
-            if auth.user
-            else None,
+            seerr_user_id=auth.user.seerr_user_id if auth.user else None,
             is_admin=auth.is_admin,
             page=page,
             page_size=page_size,
-            filters=filters
+            filters=filters,
         )
 
     except Exception as exc:

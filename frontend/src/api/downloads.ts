@@ -1,4 +1,4 @@
-import type { RecentImportFilterState } from "../interfaces/filter"
+import type { RecentImportFilterState } from '../interfaces/filter'
 
 export interface Artwork {
   poster_url: string | null
@@ -40,23 +40,23 @@ export interface Download {
 }
 
 export interface RecentImport {
-   id: string 
-   media_type: string 
-   service_item_id: number | null 
+  id: string
+  media_type: string
+  service_item_id: number | null
 
-   title: string 
-   release: string | null 
+  title: string
+  release: string | null
 
-   artwork: Artwork | null 
-   
-   season: number | null 
-   episode: number | null 
+  artwork: Artwork | null
 
-   quality: string | null 
-   size: number | null 
+  season: number | null
+  episode: number | null
 
-   imported_at: string 
-   source: string 
+  quality: string | null
+  size: number | null
+
+  imported_at: string
+  source: string
 }
 
 export interface RecentImportResponse {
@@ -77,14 +77,10 @@ export async function getDownloads(): Promise<Download[]> {
 }
 
 export async function getRecentDownloads(): Promise<RecentImport[]> {
-  const response = await fetch(
-    '/api/downloads/recent?page=1&page_size=6',
-  )
+  const response = await fetch('/api/downloads/recent?page=1&page_size=6')
 
   if (!response.ok) {
-    throw new Error(
-      `Failed to fetch recent downloads: ${response.status}`,
-    )
+    throw new Error(`Failed to fetch recent downloads: ${response.status}`)
   }
 
   const data: RecentImportResponse = await response.json()
@@ -148,14 +144,10 @@ export async function getImportHistory(
   params.set('sort', filters.sort)
   params.set('sort_direction', filters.sortDirection)
 
-  const response = await fetch(
-    `/api/downloads/recent?${params.toString()}`,
-  )
+  const response = await fetch(`/api/downloads/recent?${params.toString()}`)
 
   if (!response.ok) {
-    throw new Error(
-      `Failed to fetch import history: ${response.status}`,
-    )
+    throw new Error(`Failed to fetch import history: ${response.status}`)
   }
 
   return response.json()
