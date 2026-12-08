@@ -273,11 +273,19 @@ JELLYFIN_URL=http://jellyfin:8096
 JELLYFIN_API_KEY=your-jellyfin-api-key
 
 SESSION_SECRET=your-secret-session-key
+SESSION_EXPIRY_HOURS=24
+SESSION_COOKIE_SECURE=false
 ```
 
-Environment configuration is primarily used for initial application configuration.
+Service URLs and API keys from the environment are only used for initial application configuration. Once configuration has been stored in the Progressarr database, it takes precedence over newly supplied environment values; use the Settings page to change it.
 
-Once configuration has been stored in the Progressarr database, existing database configuration may take precedence over newly supplied environment values.
+## Session settings
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `SESSION_SECRET` | generated automatically | Secret used to sign login sessions. If left blank, a random secret is generated and stored on first start. If set, it always takes effect on the next restart. Changing it signs every user out. |
+| `SESSION_EXPIRY_HOURS` | `24` | How long a login remains valid. Expiry is enforced by the server, not just the browser. |
+| `SESSION_COOKIE_SECURE` | `false` | Set to `true` when Progressarr is served over HTTPS so the session cookie is only sent over encrypted connections. Leave `false` for plain HTTP, or logins will not persist. |
 
 After changing environment variables, restart the application:
 
@@ -387,7 +395,7 @@ Progressarr is compatible with standard HTTP reverse-proxy deployments.
 
 If exposing Progressarr outside your local network:
 
-- Use HTTPS.
+- Use HTTPS, and set `SESSION_COOKIE_SECURE=true`.
 - Use a suitable reverse proxy.
 - Restrict access where appropriate.
 - Do not expose API keys or `.env` files.

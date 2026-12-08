@@ -1,0 +1,46 @@
+# Weekly dependency update PRs. Each ecosystem's updates are grouped into a
+# single PR (security updates still arrive individually), and CI runs on
+# every PR before it can be merged.
+version: 2
+
+updates:
+  # Backend Python packages. Edit requirements.in / requirements-dev.in for
+  # direct dependencies; the .txt files are fully pinned lock files.
+  - package-ecosystem: pip
+    directory: /backend
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+
+  # Frontend npm packages.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+    groups:
+      npm:
+        patterns: ["*"]
+    open-pull-requests-limit: 5
+
+  # Versions of the actions used in the workflows.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns: ["*"]
+
+  # Base images (node, python) for the release and local dev images.
+  - package-ecosystem: docker
+    directories:
+      - /
+      - /backend
+    schedule:
+      interval: weekly
+    groups:
+      docker:
+        patterns: ["*"]

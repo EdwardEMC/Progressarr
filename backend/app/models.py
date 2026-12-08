@@ -1,10 +1,11 @@
-from datetime import datetime
-from enum import Enum
+from datetime import UTC, datetime
+from enum import StrEnum
 from typing import Literal
-from pydantic import BaseModel
+
+from pydantic import BaseModel, field_validator
 
 
-class DownloadStatus(str, Enum):
+class DownloadStatus(StrEnum):
     DOWNLOADING = "downloading"
     IMPORT_PENDING = "import_pending"
     FAILED = "failed"
@@ -92,3 +93,14 @@ class RecentImportFilters(BaseModel):
     to_date: datetime | None = None
     sort: Literal["imported_at", "title", "size", "quality"] = "imported_at"
     sort_direction: Literal["asc", "desc"] = "desc"
+
+    @field_validator("from_date", "to_date")
+    @classmethod
+    def _ensure_timezone(cls, value: datetime | None) -> datetime | None:
+        # Radarr/Sonarr history dates are timezone-aware (UTC). Comparing
+        # them against a naive datetime raises a TypeError, so treat any
+        # naive filter value as UTC.
+        if value is not None and value.tzinfo is None:
+            return value.replace(tzinfo=UTC)
+
+        return value

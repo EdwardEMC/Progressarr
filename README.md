@@ -339,7 +339,13 @@ The exact structure may evolve as the project develops.
 
 ## Backend
 
-From the backend directory:
+From the backend directory, install the pinned dependencies (including development tools):
+
+```bash
+pip install -r requirements.txt -r requirements-dev.txt
+```
+
+Start the API:
 
 ```bash
 python -m uvicorn app.main:app --reload
@@ -347,12 +353,31 @@ python -m uvicorn app.main:app --reload
 
 The `--reload` option automatically reloads the application when Python source files change.
 
-## Frontend
-
-Install dependencies:
+Run the same checks as CI:
 
 ```bash
-npm install
+python -m ruff check .
+python -m ruff format --check .
+python -m mypy app tests
+python -m pytest --cov
+```
+
+Format the code with `python -m ruff format .`.
+
+### Backend tests
+
+The tests in `backend/tests` never touch the network or your real data. Each test gets its own temporary database, artwork cache and frontend build, and Radarr, Sonarr, Seerr and Jellyfin are replaced by an in-memory fake (`tests/fakes.py`), so the real API clients, services and endpoints run end to end.
+
+- `python -m pytest` runs everything; add `-k <name>` to run a subset.
+- `python -m pytest --cov` also reports coverage and fails below 85% (see `.coveragerc`).
+- Known bugs are recorded as `xfail(strict=True)` tests. When a fix lands, the test starts passing, pytest reports it as an error, and the marker can be removed.
+
+## Frontend
+
+From the frontend directory, install dependencies exactly as locked:
+
+```bash
+npm ci
 ```
 
 Start the development server:
@@ -362,6 +387,59 @@ npm run dev
 ```
 
 The frontend development server is provided by Vite.
+
+Run the same checks as CI:
+
+```bash
+npm run lint
+npm run format:check
+npm run test:coverage
+npm run build
+```
+
+`npm run build` type checks the app and the tests with `vue-tsc` before building. Format the code with `npm run format`.
+
+### Frontend tests
+
+The tests in `frontend/tests` use [Vitest](https://vitest.dev) and Vue Test Utils in a simulated browser (jsdom). `fetch` is replaced per test by `mockFetch()` from `tests/helpers.ts`, so no backend is needed.
+
+- `npm test` runs the suite once; `npm run test:watch` re-runs it as files change.
+- `npm run test:coverage` also writes an HTML report to `frontend/coverage/` and fails if coverage drops below the thresholds in `vitest.config.ts`.
+- Known bugs are recorded as `it.fails(...)` tests, which start failing once the bug is fixed.
+
+---
+
+# Dependencies
+
+All dependencies are pinned to exact versions so builds are reproducible.
+
+**Backend:** edit `backend/requirements.in` (runtime) or `backend/requirements-dev.in` (tooling), then regenerate the pinned files with [uv](https://docs.astral.sh/uv/):
+
+```bash
+cd backend
+uv pip compile requirements.in -o requirements.txt --universal --python-version 3.13
+uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.13
+```
+
+Never edit `requirements.txt` or `requirements-dev.txt` by hand.
+
+**Frontend:** `package-lock.json` pins every package. Use `npm install <package>` to add or change a dependency and commit the updated lock file.
+
+Dependabot opens grouped pull requests each week for Python, npm, GitHub Actions and Docker base image updates. CI runs on each one before it is merged.
+
+---
+
+# Releasing
+
+Releases are created manually:
+
+1. Make sure everything to be released is merged into `main` and CI is passing.
+2. In GitHub, open **Actions → Release → Run workflow**.
+3. Choose the version bump (`patch`, `minor` or `major`) and run it from `main`.
+
+The workflow runs the full CI, then publishes the Docker image to GHCR (tagged with the version and `latest`), tags the commit (for example `v0.2.0`) and creates a GitHub release with generated notes.
+
+Pushing to `main` only runs CI; it never publishes a release.
 
 ---
 
@@ -468,7 +546,7 @@ Progressarr is intended primarily for trusted/self-hosted environments.
 
 When exposing Progressarr outside the local network:
 
-- Use HTTPS.
+- Use HTTPS, and set `SESSION_COOKIE_SECURE=true`.
 - Protect the application behind a suitable reverse proxy where appropriate.
 - Do not commit API keys to source control.
 - Do not expose `.env` files.
@@ -511,7 +589,7 @@ Before submitting a pull request:
 2. Follow the existing project structure.
 3. Keep backend and frontend responsibilities separated.
 4. Avoid introducing unnecessary dependencies.
-5. Test changes locally.
+5. Run the backend and frontend checks listed under [Development](#development); CI runs the same checks on every pull request.
 6. Update documentation when behaviour changes.
 
 ---

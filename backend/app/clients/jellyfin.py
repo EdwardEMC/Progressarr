@@ -1,10 +1,12 @@
-import httpx
 import os
+
+from app.clients.http import http_client
 
 APP_VERSION = os.getenv(
     "APP_VERSION",
     "0.1.0",
 )
+
 
 class JellyfinClient:
     def __init__(
@@ -18,27 +20,31 @@ class JellyfinClient:
         }
 
     async def get_system_info(self) -> dict:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with http_client() as client:
             response = await client.get(
                 f"{self.base_url}/System/Info",
+                timeout=10.0,
                 headers=self.headers,
             )
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+            return data
 
     async def authenticate_user(
         self,
         username: str,
         password: str,
     ) -> dict:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with http_client() as client:
             response = await client.post(
                 f"{self.base_url}/Users/AuthenticateByName",
+                timeout=10.0,
                 headers={
                     "Authorization": (
-                        'MediaBrowser '
+                        "MediaBrowser "
                         'Client="Progressarr", '
                         'Device="Progressarr", '
                         'DeviceId="progressarr", '
@@ -54,4 +60,6 @@ class JellyfinClient:
 
             response.raise_for_status()
 
-            return response.json()
+            data: dict = response.json()
+
+            return data

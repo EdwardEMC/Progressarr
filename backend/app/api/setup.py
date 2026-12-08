@@ -2,8 +2,7 @@ from fastapi import APIRouter, HTTPException, Response
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
-from app.auth.session import create_admin_session_token
-from app.config import settings
+from app.auth.session import create_admin_session_token, set_session_cookie
 from app.database import async_session
 from app.db_models import AppConfig, ServiceConfig
 from app.services.connection_test_service import test_jellyfin_connection
@@ -64,7 +63,7 @@ async def setup(
             session.add(service_config)
 
         try:
-            result = await test_jellyfin_connection(
+            connection_result = await test_jellyfin_connection(
                 url=payload.jellyfin_url,
                 api_key=payload.jellyfin_api_key,
             )
@@ -74,10 +73,10 @@ async def setup(
                 detail="Unable to connect to Jellyfin.",
             ) from exc
 
-        if not result.success:
+        if not connection_result.success:
             raise HTTPException(
                 status_code=400,
-                detail=result.message,
+                detail=connection_result.message,
             )
 
         service_config.jellyfin_url = payload.jellyfin_url
@@ -93,14 +92,7 @@ async def setup(
 
     token = create_admin_session_token()
 
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=token,
-        httponly=True,
-        secure=False,
-        samesite="lax",
-        max_age=settings.session_expiry_hours * 60 * 60,
-    )
+    set_session_cookie(response, token)
 
     return {
         "message": "Progressarr setup completed successfully.",

@@ -1,30 +1,33 @@
-import httpx
 import os
-
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Literal
+
+import httpx
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy import select
-from typing import Literal
 
 from app.api.auth import router as auth_router
 from app.api.requests import router as requests_router
 from app.api.settings import router as settings_router
 from app.api.setup import router as setup_router
 from app.auth.context import AuthContext
-from app.auth.dependencies import get_current_auth
+from app.auth.dependencies import get_current_auth, require_admin
 from app.auth.session import initialize_session_serializer
+from app.clients.http import close_shared_client, open_shared_client
+from app.clients.radarr import RadarrClient
 from app.database import async_session, init_database
 from app.db_models import ServiceConfig
 from app.models import Download, RecentImportFilters, RecentImportResponse
 from app.services.artwork_service import ArtworkService
 from app.services.client_factory import (
     create_jellyfin_client,
-    create_radarr_client,
-    create_seerr_client,
-    create_sonarr_client,
+    try_create_radarr_client,
+    try_create_seerr_client,
+    try_create_sonarr_client,
 )
 from app.services.config_bootstrap import bootstrap_app_config, bootstrap_config
 from app.services.download_service import DownloadService
@@ -37,6 +40,7 @@ ARTWORK_CACHE_DIR = BASE_DIR / "data" / "artwork"
 FRONTEND_DIST_DIR = BASE_DIR / "frontend" / "dist"
 
 
+@asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     await init_database()
 
@@ -47,7 +51,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     initialize_session_serializer(session_secret)
 
-    yield
+    open_shared_client()
+
+    try:
+        yield
+    finally:
+        await close_shared_client()
 
 
 APP_VERSION = os.getenv(
@@ -84,6 +93,17 @@ async def get_service_config() -> ServiceConfig:
         return config
 
 
+def _create_request_service(
+    config: ServiceConfig,
+) -> RequestService | None:
+    seerr_client = try_create_seerr_client(config)
+
+    if seerr_client is None:
+        return None
+
+    return RequestService(seerr=SeerrService(seerr=seerr_client))
+
+
 @app.get("/health")
 async def health() -> dict[str, str]:
     return {
@@ -92,7 +112,9 @@ async def health() -> dict[str, str]:
 
 
 @app.get("/api/jellyfin/system")
-async def get_jellyfin_system() -> dict:
+async def get_jellyfin_system(
+    _: AuthContext = Depends(require_admin),
+) -> dict:
     try:
         config = await get_service_config()
 
@@ -107,26 +129,20 @@ async def get_jellyfin_system() -> dict:
     except Exception as exc:
         raise HTTPException(
             status_code=502,
-            detail=f"Unable to retrieve Jellyfin system info: {exc}",
+            detail="Unable to retrieve Jellyfin system info.",
         ) from exc
 
 
 @app.get("/api/downloads", response_model=list[Download])
 async def get_downloads(
-    auth: AuthContext = Depends(get_current_auth)
+    auth: AuthContext = Depends(get_current_auth),
 ) -> list[Download]:
     try:
         config = await get_service_config()
 
-        radarr = create_radarr_client(config)
-        sonarr = create_sonarr_client(config)
-
-        seerr_client = create_seerr_client(config)
-        seerr = SeerrService(seerr=seerr_client)
-
-        request_service = RequestService(
-            seerr=seerr,
-        )
+        radarr = try_create_radarr_client(config)
+        sonarr = try_create_sonarr_client(config)
+        request_service = _create_request_service(config)
 
         download_service = DownloadService(
             radarr=radarr,
@@ -136,7 +152,7 @@ async def get_downloads(
         )
 
         return await download_service.get_downloads(
-            seerr_user_id=auth.user.seerr_user_id if auth.user else None, 
+            seerr_user_id=auth.user.seerr_user_id if auth.user else None,
             is_admin=auth.is_admin,
         )
 
@@ -182,15 +198,12 @@ async def get_recent_downloads(
             sort=sort,
             sort_direction=sort_direction,
         )
-                
+
         config = await get_service_config()
 
-        radarr = create_radarr_client(config)
-        sonarr = create_sonarr_client(config)
-        seerr_client = create_seerr_client(config)
-
-        seerr = SeerrService(seerr=seerr_client)
-        request_service = RequestService(seerr=seerr)
+        radarr = try_create_radarr_client(config)
+        sonarr = try_create_sonarr_client(config)
+        request_service = _create_request_service(config)
 
         download_service = DownloadService(
             radarr=radarr,
@@ -200,13 +213,11 @@ async def get_recent_downloads(
         )
 
         return await download_service.get_recent_imports(
-            seerr_user_id=auth.user.seerr_user_id
-            if auth.user
-            else None,
+            seerr_user_id=auth.user.seerr_user_id if auth.user else None,
             is_admin=auth.is_admin,
             page=page,
             page_size=page_size,
-            filters=filters
+            filters=filters,
         )
 
     except Exception as exc:
@@ -221,7 +232,8 @@ async def get_artwork(
     source: str,
     image_type: str,
     item_id: int,
-):
+    _: AuthContext = Depends(get_current_auth),
+) -> FileResponse:
     if source not in {"radarr", "sonarr"}:
         raise HTTPException(
             status_code=404,
@@ -241,19 +253,33 @@ async def get_artwork(
             cache_path,
             media_type="image/jpeg",
             headers={
-                "Cache-Control": "public, max-age=86400",
+                "Cache-Control": "private, max-age=86400",
             },
         )
 
     try:
         config = await get_service_config()
 
-        if source == "radarr":
-            client = create_radarr_client(config)
+        fetch_image: Callable[[str], Awaitable[bytes]]
+
+        client = (
+            try_create_radarr_client(config)
+            if source == "radarr"
+            else try_create_sonarr_client(config)
+        )
+
+        if client is None:
+            raise HTTPException(
+                status_code=404,
+                detail="Artwork source is not configured",
+            )
+
+        if isinstance(client, RadarrClient):
             item = await client.get_movie(item_id)
         else:
-            client = create_sonarr_client(config)
             item = await client.get_series(item_id)
+
+        fetch_image = client.get_image
 
         image = next(
             (
@@ -278,7 +304,7 @@ async def get_artwork(
                 detail="Artwork URL not found",
             )
 
-        image_data = await client.get_image(image_url)
+        image_data = await fetch_image(image_url)
 
         cache_path.parent.mkdir(
             parents=True,
@@ -291,7 +317,7 @@ async def get_artwork(
             cache_path,
             media_type="image/jpeg",
             headers={
-                "Cache-Control": "public, max-age=86400",
+                "Cache-Control": "private, max-age=86400",
             },
         )
 
@@ -303,10 +329,22 @@ async def get_artwork(
 
 
 @app.get("/{full_path:path}")
-async def serve_frontend(full_path: str):
-    file_path = FRONTEND_DIST_DIR / full_path
+async def serve_frontend(full_path: str) -> FileResponse:
+    dist_dir = FRONTEND_DIST_DIR.resolve()
+    file_path = (dist_dir / full_path).resolve()
 
-    if file_path.is_file():
+    # Only serve files that live inside the frontend build directory.
+    # Anything else (including "../" traversal attempts) falls back to
+    # the SPA entry point.
+    if file_path.is_relative_to(dist_dir) and file_path.is_file():
         return FileResponse(file_path)
 
-    return FileResponse(FRONTEND_DIST_DIR / "index.html")
+    index_path = dist_dir / "index.html"
+
+    if not index_path.is_file():
+        raise HTTPException(
+            status_code=404,
+            detail="Frontend build not found.",
+        )
+
+    return FileResponse(index_path)

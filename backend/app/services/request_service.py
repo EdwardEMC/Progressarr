@@ -1,4 +1,12 @@
+from typing import Any
+
 from app.services.seerr_service import SeerrService
+
+# (media_type, service_item_id, season). Movies use None for the season.
+RequestKey = tuple[str, int, int | None]
+
+# Maps each requested item to its requester ({"id": ..., "username": ...}).
+RequestedMediaLookup = dict[RequestKey, dict[str, Any]]
 
 
 class RequestService:
@@ -20,37 +28,7 @@ class RequestService:
     ) -> list[dict]:
         requests = await self.get_user_requests(seerr_user_id)
 
-        media = []
-
-        for request in requests:
-            request_media = request.get("media")
-
-            if not request_media:
-                continue
-
-            media_type = request_media.get("mediaType")
-            external_service_id = request_media.get("externalServiceId")
-
-            if media_type not in {"movie", "tv"}:
-                continue
-
-            if external_service_id is None:
-                continue
-
-            media.append(
-                {
-                    "request_id": request.get("id"),
-                    "media_type": media_type,
-                    "service_item_id": external_service_id,
-                    "requested_by": request.get("requestedBy"),
-                    "seasons": request_media.get(
-                        "seasons",
-                        [],
-                    ),
-                }
-            )
-
-        return media
+        return self._parse_requests(requests)
 
     async def get_requester_for_media(
         self,
@@ -84,16 +62,24 @@ class RequestService:
     async def get_requested_media_lookup(
         self,
         seerr_user_id: int,
-    ) -> dict[tuple[str, int, int | None], dict]:
+    ) -> RequestedMediaLookup:
         media = await self.get_requested_media(seerr_user_id)
 
         return self._build_requested_media_lookup(media)
 
     async def get_all_requested_media_lookup(
         self,
-    ) -> dict[tuple[str, int, int | None], dict]:
+    ) -> RequestedMediaLookup:
         requests = await self.seerr.get_requests()
 
+        return self._build_requested_media_lookup(
+            self._parse_requests(requests),
+        )
+
+    @staticmethod
+    def _parse_requests(
+        requests: list[dict],
+    ) -> list[dict]:
         media = []
 
         for request in requests:
@@ -103,33 +89,35 @@ class RequestService:
                 continue
 
             media_type = request_media.get("mediaType")
-            service_item_id = request_media.get("externalServiceId")
+            external_service_id = request_media.get("externalServiceId")
 
             if media_type not in {"movie", "tv"}:
                 continue
 
-            if service_item_id is None:
+            if external_service_id is None:
                 continue
 
             media.append(
                 {
+                    "request_id": request.get("id"),
                     "media_type": media_type,
-                    "service_item_id": service_item_id,
+                    "service_item_id": external_service_id,
                     "requested_by": request.get("requestedBy"),
-                    "seasons": request.get(
-                        "seasons",
-                        [],
-                    ),
+                    # Use the seasons on the request itself (the seasons this
+                    # request asked for), not media.seasons, which lists every
+                    # season Seerr tracks for the show regardless of who
+                    # requested it.
+                    "seasons": request.get("seasons") or [],
                 }
             )
 
-        return self._build_requested_media_lookup(media)
+        return media
 
     def _build_requested_media_lookup(
         self,
         media: list[dict],
-    ) -> dict[tuple[str, int, int | None], dict]:
-        lookup = {}
+    ) -> RequestedMediaLookup:
+        lookup: RequestedMediaLookup = {}
 
         for item in media:
             media_type = item["media_type"]
