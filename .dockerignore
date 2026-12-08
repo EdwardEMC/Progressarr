@@ -1,0 +1,38 @@
+# Keep the Docker build context small and free of secrets. The image is built
+# from frontend sources (compiled inside the build) and backend/app only.
+
+# Version control and CI
+.git
+.github
+
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+**/.claude
+
+# Local data: the SQLite database holds API keys and the session secret
+data
+backend/data
+
+# Dependencies and build output (rebuilt inside the image)
+**/node_modules
+frontend/dist
+**/.venv
+.venv
+
+# Python and tooling caches
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.mypy_cache
+**/.ruff_cache
+
+# Not needed in the image
+backend/tests
+docs
+*.md
+
+# Editor files
+**/.vscode
+**/.idea

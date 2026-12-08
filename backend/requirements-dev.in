@@ -1,0 +1,14 @@
+# Development and CI tooling. Edit this file, not requirements-dev.txt.
+#
+# Constrained by requirements.txt so shared packages resolve to the same
+# versions as production. Regenerate after editing (or after regenerating
+# requirements.txt) with:
+#
+#   uv pip compile requirements-dev.in -o requirements-dev.txt --universal --python-version 3.13
+#
+-c requirements.txt
+
+ruff
+mypy
+pytest
+pytest-asyncio

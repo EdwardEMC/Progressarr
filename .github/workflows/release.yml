@@ -1,0 +1,161 @@
+name: Release
+
+# Run manually from the Actions tab ("Run workflow"), choosing how to bump
+# the version. Runs the full CI first, then publishes the Docker image to
+# GHCR, tags the commit and creates the GitHub release.
+on:
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump"
+        required: true
+        default: patch
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  # =========================
+  # Only release from main
+  # =========================
+  guard:
+    name: Check branch
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Require main branch
+        env:
+          REF: ${{ github.ref }}
+        run: |
+          if [ "${REF}" != "refs/heads/main" ]; then
+            echo "::error::Releases can only be created from main (got ${REF})."
+            exit 1
+          fi
+
+  # =========================
+  # Full CI
+  # =========================
+  checks:
+    name: CI
+    needs: guard
+    uses: ./.github/workflows/ci.yml
+
+  # =========================
+  # Publish
+  # =========================
+  release:
+    name: Publish release
+    needs: checks
+    runs-on: ubuntu-latest
+
+    permissions:
+      contents: write
+      packages: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Determine version
+        id: version
+        env:
+          BUMP: ${{ inputs.bump }}
+        run: |
+          set -euo pipefail
+
+          git fetch --tags --force
+
+          latest_tag=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-version:refname | head -n 1)
+          current_version="${latest_tag#v}"
+          current_version="${current_version:-0.0.0}"
+
+          IFS='.' read -r major minor patch <<< "${current_version}"
+
+          case "${BUMP}" in
+            major) major=$((major + 1)); minor=0; patch=0 ;;
+            minor) minor=$((minor + 1)); patch=0 ;;
+            patch) patch=$((patch + 1)) ;;
+            *) echo "::error::Unknown bump '${BUMP}'"; exit 1 ;;
+          esac
+
+          next_version="${major}.${minor}.${patch}"
+          next_tag="v${next_version}"
+
+          if git rev-parse -q --verify "refs/tags/${next_tag}" >/dev/null; then
+            echo "::error::Tag ${next_tag} already exists."
+            exit 1
+          fi
+
+          echo "Current version: ${current_version:-none}"
+          echo "Next version:    ${next_version} (${BUMP})"
+
+          echo "version=${next_version}" >> "$GITHUB_OUTPUT"
+          echo "tag=${next_tag}" >> "$GITHUB_OUTPUT"
+
+      - name: Image name
+        id: image
+        env:
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          echo "name=ghcr.io/$(echo "${REPOSITORY}" | tr '[:upper:]' '[:lower:]')" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          build-args: |
+            APP_VERSION=${{ steps.version.outputs.version }}
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ steps.version.outputs.version }}
+            ${{ steps.image.outputs.name }}:latest
+          labels: |
+            org.opencontainers.image.title=Progressarr
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
+            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.licenses=MIT
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # Creates the tag and the release together, so a failure can't leave a
+      # tag without a release. If anything before this step fails, re-running
+      # produces the same version number again.
+      - name: Create tag and GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.version.outputs.tag }}
+          VERSION: ${{ steps.version.outputs.version }}
+          IMAGE: ${{ steps.image.outputs.name }}
+        run: |
+          gh release create "${TAG}" \
+            --target "${GITHUB_SHA}" \
+            --title "Progressarr ${VERSION}" \
+            --generate-notes
+
+          {
+            echo "### Released ${TAG}"
+            echo ""
+            echo "Image: \`${IMAGE}:${VERSION}\` (also tagged \`latest\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
