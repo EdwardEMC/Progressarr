@@ -17,6 +17,7 @@ from app.api.setup import router as setup_router
 from app.auth.context import AuthContext
 from app.auth.dependencies import get_current_auth, require_admin
 from app.auth.session import initialize_session_serializer
+from app.clients.http import close_shared_client, open_shared_client
 from app.database import async_session, init_database
 from app.db_models import ServiceConfig
 from app.models import Download, RecentImportFilters, RecentImportResponse
@@ -51,7 +52,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
 
     initialize_session_serializer(session_secret)
 
-    yield
+    open_shared_client()
+
+    try:
+        yield
+    finally:
+        await close_shared_client()
 
 
 APP_VERSION = os.getenv(

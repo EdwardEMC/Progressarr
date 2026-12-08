@@ -48,9 +48,24 @@ function setDownloadView(view: DownloadView): void {
   localStorage.setItem('progressarr-download-view', view)
 }
 
-let pollingInterval: ReturnType<typeof setInterval> | undefined
+// The download queue changes constantly; recent imports only change when a
+// download finishes, so they are refreshed far less often.
+const QUEUE_POLL_INTERVAL_MS = 5000
+const RECENT_IMPORTS_REFRESH_MS = 30000
 
-async function loadDownloads(showLoading = true, showRefreshing = false): Promise<void> {
+let pollingInterval: ReturnType<typeof setInterval> | undefined
+let latestRequestId = 0
+let requestInFlight = false
+let recentImportsFetchedAt = 0
+
+async function loadDownloads(
+  showLoading = true,
+  showRefreshing = false,
+  refreshRecentImports = true,
+): Promise<void> {
+  const requestId = ++latestRequestId
+  requestInFlight = true
+
   try {
     if (showLoading) {
       loading.value = true
@@ -62,23 +77,73 @@ async function loadDownloads(showLoading = true, showRefreshing = false): Promis
 
     error.value = null
 
-    const downloadsPromise = getDownloads()
-    const recentImportsPromise = getRecentDownloads()
+    const shouldRefreshRecent =
+      refreshRecentImports || Date.now() - recentImportsFetchedAt >= RECENT_IMPORTS_REFRESH_MS
 
     const [downloadResults, recentImportResults] = await Promise.all([
-      downloadsPromise,
-      recentImportsPromise.catch(() => []),
+      getDownloads(),
+      shouldRefreshRecent ? getRecentDownloads().catch(() => null) : Promise.resolve(null),
     ])
 
+    // Ignore an older response if a newer request has started since.
+    if (requestId !== latestRequestId) {
+      return
+    }
+
     downloads.value = downloadResults
-    recentImports.value = recentImportResults
+
+    if (recentImportResults !== null) {
+      recentImports.value = recentImportResults
+      recentImportsFetchedAt = Date.now()
+    }
+
     lastUpdated.value = new Date()
   } catch (err) {
+    if (requestId !== latestRequestId) {
+      return
+    }
+
     error.value = err instanceof Error ? err.message : 'Unable to load downloads.'
   } finally {
-    loading.value = false
-    refreshing.value = false
+    if (requestId === latestRequestId) {
+      requestInFlight = false
+      loading.value = false
+      refreshing.value = false
+    }
   }
+}
+
+function pollDownloads(): void {
+  // Skip this tick if the previous request hasn't finished yet, or if the
+  // tab is in the background.
+  if (requestInFlight || document.visibilityState === 'hidden') {
+    return
+  }
+
+  void loadDownloads(false, false, false)
+}
+
+function startPolling(): void {
+  stopPolling()
+  pollingInterval = setInterval(pollDownloads, QUEUE_POLL_INTERVAL_MS)
+}
+
+function stopPolling(): void {
+  if (pollingInterval) {
+    clearInterval(pollingInterval)
+    pollingInterval = undefined
+  }
+}
+
+function handleVisibilityChange(): void {
+  if (document.visibilityState === 'hidden') {
+    stopPolling()
+    return
+  }
+
+  // Catch up straight away when the tab becomes visible again.
+  void loadDownloads(false, false, false)
+  startPolling()
 }
 
 const filteredDownloads = computed(() => {
@@ -207,17 +272,15 @@ const displayedRecentImports = computed(() => {
 })
 
 onMounted(() => {
-  loadDownloads()
+  void loadDownloads()
 
-  pollingInterval = setInterval(() => {
-    loadDownloads(false)
-  }, 5000)
+  startPolling()
+  document.addEventListener('visibilitychange', handleVisibilityChange)
 })
 
 onUnmounted(() => {
-  if (pollingInterval) {
-    clearInterval(pollingInterval)
-  }
+  stopPolling()
+  document.removeEventListener('visibilitychange', handleVisibilityChange)
 })
 </script>
 

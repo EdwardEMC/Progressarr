@@ -28,6 +28,10 @@ async def _empty_page() -> dict:
     return {"records": []}
 
 
+async def _value(value: dict | None) -> dict | None:
+    return value
+
+
 class _MediaLookupCache:
     """
     Fetches movie/series/episode details on demand, at most once per item,
@@ -106,181 +110,195 @@ class DownloadService:
         if not is_admin and (seerr_user_id is None or self.requests is None):
             return []
 
-        radarr_queue, sonarr_queue = await asyncio.gather(
+        # Fetch both queues and the Seerr request data at the same time.
+        radarr_queue, sonarr_queue, requested_media = await asyncio.gather(
             self.radarr.get_queue() if self.radarr is not None else _empty_page(),
             self.sonarr.get_queue() if self.sonarr is not None else _empty_page(),
+            self._get_queue_requested_media(seerr_user_id, is_admin),
         )
 
-        downloads = []
+        # Admins see everything. Non-admins only see what they requested, so
+        # discard other queue items before doing any further work.
+        requested_ids = (
+            None
+            if is_admin or requested_media is None
+            else {(key[0], key[1]) for key in requested_media}
+        )
 
-        downloads.extend(await self._process_radarr_queue(radarr_queue))
+        lookups = _MediaLookupCache(radarr=self.radarr, sonarr=self.sonarr)
 
-        downloads.extend(await self._process_sonarr_queue(sonarr_queue))
+        radarr_downloads, sonarr_downloads = await asyncio.gather(
+            asyncio.gather(
+                *(
+                    self._build_radarr_download(item, lookups)
+                    for item in radarr_queue.get("records", [])
+                    if self._may_be_permitted(item, "movie", "movieId", requested_ids)
+                )
+            ),
+            asyncio.gather(
+                *(
+                    self._build_sonarr_download(item, lookups)
+                    for item in sonarr_queue.get("records", [])
+                    if self._may_be_permitted(item, "tv", "seriesId", requested_ids)
+                )
+            ),
+        )
 
-        if self.requests is None:
+        downloads = [*radarr_downloads, *sonarr_downloads]
+
+        if requested_media is None:
             return downloads
 
-        if is_admin:
-            requested_media = await self.requests.get_all_requested_media_lookup()
+        visible_downloads = []
 
-            for download in downloads:
-                key = self._request_key(download)
+        for download in downloads:
+            key = self._request_key(download)
 
-                requester = requested_media.get(key) if key else None
+            requester = requested_media.get(key) if key else None
 
-                if requester is not None:
-                    download.requested_by_id = requester.get("id")
-                    download.requested_by_username = requester.get("username")
-
-        elif seerr_user_id is not None:
-            requested_media = await self.requests.get_requested_media_lookup(
-                seerr_user_id
-            )
-
-            filtered_downloads = []
-
-            for download in downloads:
-                key = self._request_key(download)
-
-                requester = requested_media.get(key) if key else None
-
-                if requester is None:
-                    continue
-
+            if requester is not None:
                 download.requested_by_id = requester.get("id")
                 download.requested_by_username = requester.get("username")
 
-                filtered_downloads.append(download)
+            # Non-admins need an exact match (including the TV season).
+            if is_admin or requester is not None:
+                visible_downloads.append(download)
 
-            downloads = filtered_downloads
+        return visible_downloads
 
-        return downloads
-
-    async def _process_radarr_queue(
+    async def _get_queue_requested_media(
         self,
-        queue: dict,
-    ) -> list[Download]:
-        downloads = []
+        seerr_user_id: int | None,
+        is_admin: bool,
+    ) -> RequestedMediaLookup | None:
+        if self.requests is None:
+            return None
 
-        for item in queue.get("records", []):
-            size = item.get("size", 0)
-            size_remaining = item.get("sizeleft", 0)
+        if not is_admin:
+            if seerr_user_id is None:
+                return None
 
-            movie_id = item.get("movieId")
+            return await self.requests.get_requested_media_lookup(seerr_user_id)
 
-            title = item.get("title", "Unknown")
+        # For admins the requester is just a label, so a Seerr problem should
+        # not stop the queue from being shown.
+        try:
+            return await self.requests.get_all_requested_media_lookup()
+        except httpx.HTTPError:
+            return None
 
-            artwork = None
+    async def _build_radarr_download(
+        self,
+        item: dict,
+        lookups: "_MediaLookupCache",
+    ) -> Download:
+        size = item.get("size", 0)
+        size_remaining = item.get("sizeleft", 0)
 
-            if movie_id and self.radarr is not None:
-                try:
-                    movie = await self.radarr.get_movie(movie_id)
-                    title = movie.get("title", title)
+        movie_id = item.get("movieId")
 
-                    artwork = self.artwork.get_artwork(
-                        source="radarr",
-                        item_id=movie_id,
-                        images=movie.get("images", []),
-                    )
-                except httpx.HTTPError:
-                    pass
-            else:
-                artwork = None
+        title = item.get("title", "Unknown")
+        artwork = None
 
-            downloads.append(
-                Download(
-                    id=f"radarr-{item['id']}",
-                    media_type="movie",
-                    service_item_id=movie_id,
-                    title=title,
-                    release=item.get("releaseTitle"),
-                    artwork=artwork,
-                    status=self._get_status(item),
-                    progress=self._calculate_progress(
-                        size,
-                        size_remaining,
-                    ),
-                    size=size,
-                    size_remaining=size_remaining,
-                    time_left=item.get("timeleft"),
-                    estimated_completion_time=item.get("estimatedCompletionTime"),
-                    download_client=item.get("downloadClient"),
-                    protocol=item.get("protocol"),
-                    indexer=item.get("indexer"),
-                    error_message=item.get("errorMessage"),
-                )
+        movie = item.get("movie") or (
+            await lookups.movie(movie_id) if movie_id else None
+        )
+
+        if movie and movie_id:
+            title = movie.get("title", title)
+
+            artwork = self.artwork.get_artwork(
+                source="radarr",
+                item_id=movie_id,
+                images=movie.get("images", []),
             )
 
-        return downloads
+        return Download(
+            id=f"radarr-{item['id']}",
+            media_type="movie",
+            service_item_id=movie_id,
+            title=title,
+            release=item.get("releaseTitle"),
+            artwork=artwork,
+            status=self._get_status(item),
+            progress=self._calculate_progress(
+                size,
+                size_remaining,
+            ),
+            size=size,
+            size_remaining=size_remaining,
+            time_left=item.get("timeleft"),
+            estimated_completion_time=item.get("estimatedCompletionTime"),
+            download_client=item.get("downloadClient"),
+            protocol=item.get("protocol"),
+            indexer=item.get("indexer"),
+            error_message=item.get("errorMessage"),
+        )
 
-    async def _process_sonarr_queue(
+    async def _build_sonarr_download(
         self,
-        queue: dict,
-    ) -> list[Download]:
-        downloads = []
+        item: dict,
+        lookups: "_MediaLookupCache",
+    ) -> Download:
+        size = item.get("size", 0)
+        size_remaining = item.get("sizeleft", 0)
 
-        for item in queue.get("records", []):
-            size = item.get("size", 0)
-            size_remaining = item.get("sizeleft", 0)
+        series_id = item.get("seriesId")
+        episode_id = item.get("episodeId")
 
-            series_id = item.get("seriesId")
-            episode_id = item.get("episodeId")
+        title = item.get("title", "Unknown")
+        artwork = None
 
-            title = item.get("title", "Unknown")
-            season = item.get("seasonNumber")
-            episode = None
+        series_data, episode_data = await asyncio.gather(
+            _value(item.get("series"))
+            if item.get("series") or not series_id
+            else lookups.series(series_id),
+            _value(item.get("episode"))
+            if item.get("episode") or not episode_id
+            else lookups.episode(episode_id),
+        )
 
-            artwork = None
+        if series_data and series_id:
+            title = series_data.get("title", title)
 
-            if series_id and self.sonarr is not None:
-                try:
-                    series = await self.sonarr.get_series(series_id)
-                    title = series.get("title", title)
-
-                    artwork = self.artwork.get_artwork(
-                        source="sonarr",
-                        item_id=series_id,
-                        images=series.get("images", []),
-                    )
-                except httpx.HTTPError:
-                    pass
-            else:
-                artwork = None
-
-            if episode_id and self.sonarr is not None:
-                try:
-                    episode_data = await self.sonarr.get_episode(episode_id)
-                    episode = episode_data.get("episodeNumber")
-                except httpx.HTTPError:
-                    pass
-
-            downloads.append(
-                Download(
-                    id=f"sonarr-{item['id']}",
-                    media_type="episode",
-                    service_item_id=series_id,
-                    title=title,
-                    release=item.get("title"),
-                    artwork=artwork,
-                    season=season,
-                    episode=episode,
-                    status=self._get_status(item),
-                    progress=self._calculate_progress(
-                        size,
-                        size_remaining,
-                    ),
-                    size=size,
-                    size_remaining=size_remaining,
-                    time_left=item.get("timeleft"),
-                    estimated_completion_time=item.get("estimatedCompletionTime"),
-                    download_client=item.get("downloadClient"),
-                    protocol=item.get("protocol"),
-                    indexer=item.get("indexer"),
-                    error_message=item.get("errorMessage"),
-                )
+            artwork = self.artwork.get_artwork(
+                source="sonarr",
+                item_id=series_id,
+                images=series_data.get("images", []),
             )
 
-        return downloads
+        season = item.get("seasonNumber")
+        episode = None
+
+        if episode_data:
+            episode = episode_data.get("episodeNumber")
+
+            if season is None:
+                season = episode_data.get("seasonNumber")
+
+        return Download(
+            id=f"sonarr-{item['id']}",
+            media_type="episode",
+            service_item_id=series_id,
+            title=title,
+            release=item.get("title"),
+            artwork=artwork,
+            season=season,
+            episode=episode,
+            status=self._get_status(item),
+            progress=self._calculate_progress(
+                size,
+                size_remaining,
+            ),
+            size=size,
+            size_remaining=size_remaining,
+            time_left=item.get("timeleft"),
+            estimated_completion_time=item.get("estimatedCompletionTime"),
+            download_client=item.get("downloadClient"),
+            protocol=item.get("protocol"),
+            indexer=item.get("indexer"),
+            error_message=item.get("errorMessage"),
+        )
 
     async def get_recent_imports(
         self,

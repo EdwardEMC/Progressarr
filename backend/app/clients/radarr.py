@@ -1,5 +1,7 @@
 import httpx
 
+from app.clients.http import http_client
+
 DOWNLOAD_FOLDER_IMPORTED_EVENT = 3
 
 
@@ -15,13 +17,17 @@ class RadarrClient:
         }
 
     async def get_queue(self) -> dict:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with http_client() as client:
             response = await client.get(
                 f"{self.base_url}/api/v3/queue",
+                timeout=10.0,
                 headers=self.headers,
                 params={
                     "page": 1,
                     "pageSize": 100,
+                    # Embed the related media so callers don't need a
+                    # separate lookup request per queue item.
+                    "includeMovie": "true",
                 },
             )
 
@@ -29,16 +35,16 @@ class RadarrClient:
 
             data: dict = response.json()
 
-
             return data
 
     async def get_movie(
         self,
         movie_id: int,
     ) -> dict:
-        async with httpx.AsyncClient(timeout=10.0) as client:
+        async with http_client() as client:
             response = await client.get(
                 f"{self.base_url}/api/v3/movie/{movie_id}",
+                timeout=10.0,
                 headers=self.headers,
             )
 
@@ -46,17 +52,13 @@ class RadarrClient:
 
             data: dict = response.json()
 
-
             return data
 
     async def get_image(
         self,
         image_url: str,
     ) -> bytes:
-        async with httpx.AsyncClient(
-            timeout=30.0,
-            follow_redirects=True,
-        ) as client:
+        async with http_client() as client:
             if "mediacover" in image_url.lower():
                 parts = image_url.lower().split("mediacover")
                 image_url = f"/api/v3/mediacover{parts[1]}"
@@ -65,6 +67,8 @@ class RadarrClient:
 
             response = await client.get(
                 full_url,
+                timeout=30.0,
+                follow_redirects=True,
                 headers={
                     **self.headers,
                     "Accept": "image/*",
@@ -85,9 +89,10 @@ class RadarrClient:
         page: int = 1,
         page_size: int = 20,
     ) -> dict:
-        async with httpx.AsyncClient(timeout=30.0) as client:
+        async with http_client() as client:
             response = await client.get(
                 f"{self.base_url}/api/v3/history",
+                timeout=30.0,
                 headers=self.headers,
                 params={
                     "page": page,
@@ -106,6 +111,5 @@ class RadarrClient:
             response.raise_for_status()
 
             data: dict = response.json()
-
 
             return data
