@@ -38,11 +38,27 @@ async def bootstrap_app_config(
 
     config = result.scalar_one_or_none()
 
+    # An explicitly configured SESSION_SECRET always wins, so changing it
+    # takes effect on the next restart (and logs everyone out).
+    env_secret = settings.session_secret or None
+
     if config is not None:
+        if env_secret is not None and env_secret != config.session_secret:
+            config.session_secret = env_secret
+
+            await session.commit()
+
+        elif env_secret is None and not config.session_secret:
+            # Older versions stored a blank SESSION_SECRET as an empty
+            # signing key, which makes sessions forgeable. Replace it.
+            config.session_secret = secrets.token_urlsafe(32)
+
+            await session.commit()
+
         return config.session_secret
 
-    if settings.session_secret is not None:
-        session_secret = settings.session_secret
+    if env_secret is not None:
+        session_secret = env_secret
     else:
         session_secret = secrets.token_urlsafe(32)
 

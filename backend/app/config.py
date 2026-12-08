@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     session_cookie_name: str = "progressarr_session"
     session_expiry_hours: int = 24
 
+    # Set to true when Progressarr is served over HTTPS so browsers only
+    # send the session cookie over encrypted connections.
+    session_cookie_secure: bool = False
+
     model_config = SettingsConfigDict(
         env_file=BASE_DIR / ".env",
         case_sensitive=False,

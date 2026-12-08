@@ -5,11 +5,12 @@ from sqlalchemy import select
 from app.auth.context import AuthContext
 from app.auth.dependencies import get_current_auth
 from app.auth.session import (
+    clear_session_cookie,
     create_admin_session_token,
     create_user_session_token,
+    set_session_cookie,
 )
 from app.auth.service import AuthService, JellyfinUnavailableError
-from app.config import settings
 from app.database import async_session
 from app.db_models import ServiceConfig, User
 from app.services.client_factory import create_jellyfin_client, create_seerr_client
@@ -111,14 +112,7 @@ async def login(
 
     token = create_user_session_token(user.id)
 
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=token,
-        httponly=True,
-        secure=False,
-        samesite="lax",
-        max_age=settings.session_expiry_hours * 60 * 60,
-    )
+    set_session_cookie(response, token)
 
     return LoginResponse(
         user=UserResponse(
@@ -134,9 +128,7 @@ async def login(
 async def logout(
     response: Response,
 ) -> dict[str, str]:
-    response.delete_cookie(
-        key=settings.session_cookie_name,
-    )
+    clear_session_cookie(response)
 
     return {
         "message": "Logged out successfully.",
@@ -196,14 +188,7 @@ async def admin_login(
 
     token = create_admin_session_token()
 
-    response.set_cookie(
-        key=settings.session_cookie_name,
-        value=token,
-        httponly=True,
-        secure=False,
-        samesite="lax",
-        max_age=settings.session_expiry_hours * 60 * 60,
-    )
+    set_session_cookie(response, token)
 
     return AdminLoginResponse(
         message="Administrator login successful.",

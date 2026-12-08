@@ -468,7 +468,7 @@ Progressarr is intended primarily for trusted/self-hosted environments.
 
 When exposing Progressarr outside the local network:
 
-- Use HTTPS.
+- Use HTTPS, and set `SESSION_COOKIE_SECURE=true`.
 - Protect the application behind a suitable reverse proxy where appropriate.
 - Do not commit API keys to source control.
 - Do not expose `.env` files.
