@@ -1,7 +1,7 @@
 # =========================
 # Build frontend
 # =========================
-FROM node:22-alpine AS frontend-build
+FROM node:26-alpine AS frontend-build
 
 WORKDIR /frontend
 
@@ -17,7 +17,7 @@ RUN npm run build
 # =========================
 # Build backend
 # =========================
-FROM python:3.13-slim
+FROM python:3.15-slim
 
 WORKDIR /app
 
